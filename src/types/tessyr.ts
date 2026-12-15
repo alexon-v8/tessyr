@@ -46,6 +46,14 @@ export interface CartridgeManifest {
   entryHtml: string;
 }
 
+export interface SessionContext {
+  nodeId: string;
+  cartridgeId: string;
+  topicTag: string;
+  seed: string;
+  subMode: 'study-game' | 'break-room';
+}
+
 export interface MasteryAttemptParams {
   promptHash: string;
   elapsedMs: number;
@@ -62,10 +70,60 @@ export interface MasteryResult {
   masteryLevel: number;
 }
 
-export interface BuddyStubResponse {
-  mode: 'ZERO_WEIGHT_MODE';
-  contextTag: string;
+export interface MerkleReceiptRow {
+  id: number;
+  prevHash: string;
+  nodeId: string;
+  promptHash: string;
+  elapsedMs: number;
+  difficulty: number;
+  timestamp: number;
+  hash: string;
+}
+
+export interface ReceiptSummary {
+  id: number;
+  nodeId: string;
+  summary: string;
+  elapsedMs: number;
+  timestamp: number;
+}
+
+export interface VaultState {
+  merkleRoot: string;
+  unlockedBitmask: string;
+  breakRoomCredits: number;
+  avatarDna: string;
+  receiptCount: number;
+  receipts: ReceiptSummary[];
+  rawReceipts: MerkleReceiptRow[];
+}
+
+export interface IntegrityReport {
+  status: 'PASS' | 'TAMPERED';
+  totalReceipts: number;
+  brokenAtId: number | null;
+  recomputedRoot: string;
+  storedRoot: string;
   message: string;
 }
+
+export interface BuddySnippet {
+  title: string;
+  topicTag: string;
+  excerpt: string;
+}
+
+export interface BuddyResponse {
+  mode: 'ZERO_WEIGHT_MODE';
+  badge: string;
+  contextTag: string;
+  hints: string[];
+  formulas: string[];
+  nextNodeSuggestion: string | null;
+  snippets: BuddySnippet[];
+}
+
+export type BuddyStubResponse = BuddyResponse;
 
 export type WatchdogStatus = 'starting' | 'alive' | 'halted' | 'stopped';

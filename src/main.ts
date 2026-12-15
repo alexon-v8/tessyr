@@ -1,8 +1,10 @@
 import './styles/theme.css';
 import backend from './bridge/backend';
 import {
-  SDK_SELFTEST_MANIFEST,
-} from './cartridges/sdkSelfTest';
+  STARTER_CARTRIDGES,
+  getCartridgeForNode,
+} from './cartridges/registry';
+import { BuddyDrawer } from './components/BuddyDrawer';
 import { CartridgeModal } from './components/CartridgeModal';
 import { NodeSheet } from './components/NodeSheet';
 import type {
@@ -12,6 +14,7 @@ import type {
   SyllabusState,
 } from './types/tessyr';
 import { HexMap } from './views/HexMap';
+import { VaultView } from './views/VaultView';
 
 type TabKey = 'map' | 'hubs' | 'forge' | 'vault';
 
@@ -23,11 +26,7 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function buildPhase1NodeManifest(node: SyllabusNode): CartridgeManifest {
-  if (node.cartridgeId === SDK_SELFTEST_MANIFEST.id) {
-    return SDK_SELFTEST_MANIFEST;
-  }
-
+function buildFallbackNodeManifest(node: SyllabusNode): CartridgeManifest {
   const safeTitle = escapeHtml(node.title);
   const safeTopic = escapeHtml(node.topicTag);
   const safeHub = escapeHtml(node.hub);
@@ -95,7 +94,7 @@ function buildPhase1NodeManifest(node: SyllabusNode): CartridgeManifest {
     <span class="pill">${safeHub} · ${safeTopic}</span>
     <h2 style="margin:0;">${safeTitle}</h2>
     <p style="margin:0;color:#94a3b8;font-size:13px;">
-      Phase 1 sandboxed cartridge shell. Submit a mastery attempt after ${minSolveMs}ms to clear this node and unlock downstream Fog-of-War nodes.
+      Sandboxed cartridge shell. Submit a mastery attempt after ${minSolveMs}ms to clear this node and unlock downstream Fog-of-War nodes.
     </p>
     <button id="btn-complete">Submit Mastery Attempt</button>
     <pre id="out">Ready.</pre>
@@ -138,7 +137,9 @@ function buildPhase1NodeManifest(node: SyllabusNode): CartridgeManifest {
 
 class TessyrApp {
   private readonly root: HTMLElement;
+  private latestState: SyllabusState | null = null;
   private selectedNodeId: string | null = null;
+  private activeHubFilter = 'ALL';
   private toastTimer: number | null = null;
 
   private hudTitleEl!: HTMLElement;
@@ -156,6 +157,8 @@ class TessyrApp {
   private hexMap!: HexMap;
   private nodeSheet!: NodeSheet;
   private cartridgeModal!: CartridgeModal;
+  private buddyDrawer!: BuddyDrawer;
+  private vaultView!: VaultView;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -245,11 +248,15 @@ class TessyrApp {
     this.forgePanelEl = this.root.querySelector('[data-panel="forge"]') as HTMLElement;
     this.vaultPanelEl = this.root.querySelector('[data-panel="vault"]') as HTMLElement;
 
+    this.buddyDrawer = new BuddyDrawer(this.root);
+    this.vaultView = new VaultView(this.vaultPanelEl);
+
     this.hexMap = new HexMap({
       container: mapPanel,
       onSelectNode: (node) => {
         this.selectedNodeId = node.id;
         this.hexMap.setSelectedNode(node.id);
+        this.buddyDrawer.setContextTag(node.topicTag);
         this.nodeSheet.open(node);
       },
     });
@@ -258,12 +265,20 @@ class TessyrApp {
       backdropEl: this.root.querySelector('.node-sheet-backdrop') as HTMLElement,
       sheetEl: this.root.querySelector('.node-sheet') as HTMLElement,
       onLaunchCartridge: (node) => {
-        const manifest = buildPhase1NodeManifest(node);
+        const manifest =
+          getCartridgeForNode(node.cartridgeId) ?? buildFallbackNodeManifest(node);
+        this.buddyDrawer.setContextTag(manifest.topicTag);
         this.cartridgeModal.open(manifest, node.id);
       },
       onGhostRun: (node) => {
         this.showToast(
           `Ghost-Run queued for "${node.title}" — deterministic replay & seeded trace verification arrives in Phase 3.`,
+        );
+      },
+      onAskBuddy: (node) => {
+        this.buddyDrawer.open(
+          node.topicTag,
+          `Key concepts and strategy for ${node.title}`,
         );
       },
       onClose: () => {
@@ -312,11 +327,14 @@ class TessyrApp {
     });
     if (tab === 'map') {
       requestAnimationFrame(() => this.hexMap.fitToNodes());
+    } else if (tab === 'vault') {
+      void this.vaultView.refresh();
     }
   }
 
   private async handleMasteryUpdate(result: MasteryResult): Promise<void> {
     await this.refreshState();
+    await this.vaultView.refresh();
     if (result.accepted) {
       if (result.unlockedNodes.length > 0) {
         this.showToast(
@@ -330,6 +348,7 @@ class TessyrApp {
 
   private async refreshState(): Promise<void> {
     const state = await backend.getSyllabusState();
+    this.latestState = state;
 
     this.hudTitleEl.textContent = state.syllabusTitle;
     const pct = Math.round(state.masteryPercent);
@@ -346,33 +365,51 @@ class TessyrApp {
       }
     }
 
-    this.renderSecondaryTabs(state);
+    this.renderHubsTab();
+    this.renderForgeTab(state);
   }
 
-  private renderSecondaryTabs(state: SyllabusState): void {
-    const cleared = state.nodes.filter((n) => n.state === 'cleared').length;
-    const frontier = state.nodes.filter((n) => n.state === 'frontier').length;
-    const fogged = state.nodes.filter((n) => n.state === 'fogged').length;
+  private renderHubsTab(): void {
+    const categories = ['ALL', 'GameHub', 'UtilHub', 'LabHub'];
+    const filtered =
+      this.activeHubFilter === 'ALL'
+        ? STARTER_CARTRIDGES
+        : STARTER_CARTRIDGES.filter((c) => c.hub === this.activeHubFilter);
 
-    const hubCounts = new Map<string, number>();
-    for (const n of state.nodes) {
-      hubCounts.set(n.hub, (hubCounts.get(n.hub) ?? 0) + 1);
-    }
+    const nodes = this.latestState?.nodes ?? [];
 
     this.hubsPanelEl.innerHTML = `
       <div class="subview-scroll">
         <div class="subview-header">
-          <h2 class="subview-title">Hubs Directory</h2>
-          <p class="subview-subtitle">7 cartridge hubs powering ${escapeHtml(state.syllabusTitle)}.</p>
+          <h2 class="subview-title">Starter Cartridges &amp; Hubs</h2>
+          <p class="subview-subtitle">Launch any bundled Phase 2 cartridge directly inside the sandboxed runtime.</p>
+        </div>
+        <div class="hubs-filter-bar">
+          ${categories
+            .map(
+              (cat) => `
+            <button type="button" class="hub-filter-pill${this.activeHubFilter === cat ? ' is-active' : ''}" data-hub-filter="${cat}">
+              ${cat}
+            </button>`,
+            )
+            .join('')}
         </div>
         <div class="subview-grid">
-          ${Array.from(hubCounts.entries())
+          ${filtered
             .map(
-              ([hub, count]) => `
-            <div class="stat-card">
-              <span class="stat-card-label">${escapeHtml(hub)}</span>
-              <span class="stat-card-value">${count}</span>
-              <span class="stat-card-note">Assigned syllabus node(s) · Phase 1 runtime ready</span>
+              (c) => `
+            <div class="hub-cartridge-card">
+              <div class="hub-cartridge-top">
+                <div class="hub-cartridge-meta">
+                  <span class="badge badge-hub">${escapeHtml(c.hub)}</span>
+                  <span class="badge badge-topic">${escapeHtml(c.topicTag)}</span>
+                </div>
+                <h3 class="hub-cartridge-title">${escapeHtml(c.title)}</h3>
+                <span class="stat-card-note">${escapeHtml(c.id)} · v${escapeHtml(c.version)}</span>
+              </div>
+              <button type="button" class="btn btn-primary" data-launch-cartridge="${escapeHtml(c.id)}">
+                Launch Cartridge
+              </button>
             </div>`,
             )
             .join('')}
@@ -380,43 +417,52 @@ class TessyrApp {
       </div>
     `;
 
+    this.hubsPanelEl.querySelectorAll('[data-hub-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeHubFilter = (btn as HTMLElement).dataset.hubFilter ?? 'ALL';
+        this.renderHubsTab();
+      });
+    });
+
+    this.hubsPanelEl
+      .querySelectorAll('[data-launch-cartridge]')
+      .forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const cid = (btn as HTMLElement).dataset.launchCartridge ?? '';
+          const manifest = getCartridgeForNode(cid);
+          if (!manifest) return;
+          const matchingNode =
+            nodes.find((n) => n.cartridgeId === cid) ??
+            nodes.find((n) => n.state === 'frontier') ??
+            nodes[0];
+          const nodeId = matchingNode?.id ?? 'n1_sdk_selftest';
+          this.buddyDrawer.setContextTag(manifest.topicTag);
+          this.cartridgeModal.open(manifest, nodeId);
+        });
+      });
+  }
+
+  private renderForgeTab(state: SyllabusState): void {
+    const cleared = state.nodes.filter((n) => n.state === 'cleared').length;
+    const frontier = state.nodes.filter((n) => n.state === 'frontier').length;
+    const fogged = state.nodes.filter((n) => n.state === 'fogged').length;
+
     this.forgePanelEl.innerHTML = `
       <div class="subview-scroll">
         <div class="subview-header">
           <h2 class="subview-title">Cartridge Forge</h2>
-          <p class="subview-subtitle">Phase 2 authoring, manifest signing &amp; 150 KB bundle validator.</p>
+          <p class="subview-subtitle">Manifest v1.0 validator, 50 KB starter bundle budget &amp; 2.5s watchdog.</p>
         </div>
         <div class="subview-grid">
           <div class="stat-card">
-            <span class="stat-card-label">SDK Contract</span>
-            <span class="stat-card-value" style="color: var(--accent-amber);">v1.0</span>
-            <span class="stat-card-note">CSP strict sandbox + 2.5s heartbeat watchdog active</span>
+            <span class="stat-card-label">Bundled Starters</span>
+            <span class="stat-card-value" style="color: var(--accent-amber);">${STARTER_CARTRIDGES.length}</span>
+            <span class="stat-card-note">SDK Self-Test, Vector-Breach, Formula-Web, Error-Ledger, Circuit-Zero</span>
           </div>
           <div class="stat-card">
             <span class="stat-card-label">Frontier Nodes</span>
             <span class="stat-card-value">${frontier}</span>
             <span class="stat-card-note">${cleared} cleared · ${fogged} fogged in current syllabus</span>
-          </div>
-        </div>
-      </div>
-    `;
-
-    this.vaultPanelEl.innerHTML = `
-      <div class="subview-scroll">
-        <div class="subview-header">
-          <h2 class="subview-title">Receipt-Vault</h2>
-          <p class="subview-subtitle">Tamper-evident mastery attempts &amp; Merkle receipt log.</p>
-        </div>
-        <div class="subview-grid">
-          <div class="stat-card">
-            <span class="stat-card-label">Verified Receipts</span>
-            <span class="stat-card-value" style="color: var(--accent-emerald);">${state.receiptCount}</span>
-            <span class="stat-card-note">Synced with local SQLite / browser vault</span>
-          </div>
-          <div class="stat-card">
-            <span class="stat-card-label">Syllabus Mastery</span>
-            <span class="stat-card-value" style="color: var(--accent-amber);">${Math.round(state.masteryPercent)}%</span>
-            <span class="stat-card-note">${cleared} of ${state.nodes.length} nodes cleared</span>
           </div>
         </div>
       </div>

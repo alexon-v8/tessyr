@@ -1,11 +1,11 @@
-import backend from '../bridge/backend';
-import type { BuddyStubResponse, SyllabusNode } from '../types/tessyr';
+import type { SyllabusNode } from '../types/tessyr';
 
 export interface NodeSheetOptions {
   backdropEl: HTMLElement;
   sheetEl: HTMLElement;
   onLaunchCartridge: (node: SyllabusNode) => void;
   onGhostRun: (node: SyllabusNode) => void;
+  onAskBuddy: (node: SyllabusNode) => void;
   onClose: () => void;
 }
 
@@ -14,17 +14,17 @@ export class NodeSheet {
   private readonly sheetEl: HTMLElement;
   private readonly onLaunchCartridge: (node: SyllabusNode) => void;
   private readonly onGhostRun: (node: SyllabusNode) => void;
+  private readonly onAskBuddy: (node: SyllabusNode) => void;
   private readonly onClose: () => void;
 
   private currentNode: SyllabusNode | null = null;
-  private buddyResponse: BuddyStubResponse | null = null;
-  private buddyLoading = false;
 
   constructor(options: NodeSheetOptions) {
     this.backdropEl = options.backdropEl;
     this.sheetEl = options.sheetEl;
     this.onLaunchCartridge = options.onLaunchCartridge;
     this.onGhostRun = options.onGhostRun;
+    this.onAskBuddy = options.onAskBuddy;
     this.onClose = options.onClose;
 
     this.backdropEl.addEventListener('click', () => this.close());
@@ -32,12 +32,7 @@ export class NodeSheet {
   }
 
   public open(node: SyllabusNode): void {
-    const changedNode = this.currentNode?.id !== node.id;
     this.currentNode = node;
-    if (changedNode) {
-      this.buddyResponse = null;
-      this.buddyLoading = false;
-    }
     this.backdropEl.classList.add('is-open');
     this.sheetEl.classList.add('is-open');
     this.render();
@@ -52,31 +47,10 @@ export class NodeSheet {
 
   public close(): void {
     this.currentNode = null;
-    this.buddyResponse = null;
-    this.buddyLoading = false;
     this.backdropEl.classList.remove('is-open');
     this.sheetEl.classList.remove('is-open');
     this.render();
     this.onClose();
-  }
-
-  private async handleAskBuddy(): Promise<void> {
-    if (!this.currentNode || this.buddyLoading) return;
-    const node = this.currentNode;
-    this.buddyLoading = true;
-    this.render();
-    try {
-      const res = await backend.buddyQuery(
-        node.topicTag,
-        `Key concepts and strategy for ${node.title}`,
-      );
-      if (this.currentNode?.id === node.id) {
-        this.buddyResponse = res;
-      }
-    } finally {
-      this.buddyLoading = false;
-      this.render();
-    }
   }
 
   private render(): void {
@@ -134,11 +108,10 @@ export class NodeSheet {
         <button type="button" class="btn btn-secondary" data-action="ghost">
           Ghost-Run
         </button>
-        <button type="button" class="btn btn-amber" data-action="buddy" ${this.buddyLoading ? 'disabled' : ''}>
-          ${this.buddyLoading ? 'Asking Buddy…' : 'Ask Buddy'}
+        <button type="button" class="btn btn-amber" data-action="buddy">
+          Ask Buddy
         </button>
       </div>
-      <div class="buddy-slot"></div>
     `;
 
     const titleEl = this.sheetEl.querySelector('.node-sheet-title');
@@ -167,25 +140,7 @@ export class NodeSheet {
     this.sheetEl
       .querySelector('[data-action="buddy"]')
       ?.addEventListener('click', () => {
-        void this.handleAskBuddy();
+        this.onAskBuddy(node);
       });
-
-    const buddySlot = this.sheetEl.querySelector('.buddy-slot');
-    if (buddySlot && this.buddyResponse) {
-      const card = document.createElement('div');
-      card.className = 'buddy-card';
-      card.innerHTML = `
-        <div class="buddy-card-head">
-          <span>${this.buddyResponse.mode}</span>
-          <span></span>
-        </div>
-        <p class="buddy-card-body"></p>
-      `;
-      const tagSpan = card.querySelector('.buddy-card-head span:last-child');
-      if (tagSpan) tagSpan.textContent = this.buddyResponse.contextTag;
-      const bodyEl = card.querySelector('.buddy-card-body');
-      if (bodyEl) bodyEl.textContent = this.buddyResponse.message;
-      buddySlot.appendChild(card);
-    }
   }
 }

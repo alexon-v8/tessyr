@@ -4,6 +4,8 @@ export interface HubSdkSessionContext {
   nodeId: string;
   topicTag: string;
   hub: string;
+  seed: string;
+  subMode: 'study-game' | 'break-room';
 }
 
 export function buildHubSdkShim(sessionContext: HubSdkSessionContext): string {

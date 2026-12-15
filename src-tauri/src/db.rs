@@ -1,6 +1,6 @@
+use crate::receipts;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
@@ -39,7 +39,13 @@ impl DbState {
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
             .map_err(|e| format!("Failed to configure SQLite pragmas: {e}"))?;
         init_schema(&conn).map_err(|e| format!("Failed to initialize schema: {e}"))?;
+        receipts::init_vault_meta(&conn)
+            .map_err(|e| format!("Failed to initialize vault metadata: {e}"))?;
         seed_syllabus_if_empty(&conn).map_err(|e| format!("Failed to seed syllabus: {e}"))?;
+        migrate_starter_cartridge_ids(&conn)
+            .map_err(|e| format!("Failed to migrate starter cartridge IDs: {e}"))?;
+        seed_references_if_empty(&conn)
+            .map_err(|e| format!("Failed to seed references_fts: {e}"))?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -85,10 +91,22 @@ pub struct MasteryResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct BuddyStubResponse {
+pub struct BuddySnippet {
+    pub title: String,
+    pub topic_tag: String,
+    pub excerpt: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuddyResponse {
     pub mode: String,
+    pub badge: String,
     pub context_tag: String,
-    pub message: String,
+    pub hints: Vec<String>,
+    pub formulas: Vec<String>,
+    pub next_node_suggestion: Option<String>,
+    pub snippets: Vec<BuddySnippet>,
 }
 
 fn now_epoch_secs() -> i64 {
@@ -196,7 +214,7 @@ const SEED_NODES: &[SeedNode] = &[
         title: "Kinematics 1D: Motion & Acceleration",
         topic_tag: "physics:kinematics",
         hub: "GameHub",
-        cartridge_id: "tessyr.kinematics-1d",
+        cartridge_id: "devteam.vector-breach",
         hex_q: 1,
         hex_r: 0,
         state: "fogged",
@@ -209,7 +227,7 @@ const SEED_NODES: &[SeedNode] = &[
         title: "Vectors 2D: Components & Projectiles",
         topic_tag: "physics:vectors",
         hub: "GameHub",
-        cartridge_id: "tessyr.vectors-2d",
+        cartridge_id: "devteam.vector-breach",
         hex_q: 0,
         hex_r: 1,
         state: "fogged",
@@ -222,7 +240,7 @@ const SEED_NODES: &[SeedNode] = &[
         title: "Newton's Laws & Free-Body Diagrams",
         topic_tag: "physics:dynamics",
         hub: "GameHub",
-        cartridge_id: "tessyr.newtons-laws",
+        cartridge_id: "devteam.error-ledger",
         hex_q: 1,
         hex_r: 1,
         state: "fogged",
@@ -235,7 +253,7 @@ const SEED_NODES: &[SeedNode] = &[
         title: "Work, Energy & Conservation",
         topic_tag: "physics:energy",
         hub: "GameHub",
-        cartridge_id: "tessyr.energy-work",
+        cartridge_id: "devteam.formula-web",
         hex_q: 2,
         hex_r: 0,
         state: "fogged",
@@ -261,7 +279,7 @@ const SEED_NODES: &[SeedNode] = &[
         title: "Algebra: Quadratics & Roots",
         topic_tag: "math:algebra",
         hub: "MathHub",
-        cartridge_id: "tessyr.algebra-quadratics",
+        cartridge_id: "devteam.formula-web",
         hex_q: -1,
         hex_r: 1,
         state: "fogged",
@@ -300,7 +318,7 @@ const SEED_NODES: &[SeedNode] = &[
         title: "Ohm's Law & DC Circuits",
         topic_tag: "physics:circuits",
         hub: "LabHub",
-        cartridge_id: "tessyr.ohms-circuits",
+        cartridge_id: "devteam.circuit-zero",
         hex_q: 1,
         hex_r: -1,
         state: "fogged",
@@ -313,7 +331,7 @@ const SEED_NODES: &[SeedNode] = &[
         title: "Boolean Logic & Digital Gates",
         topic_tag: "cs:logic",
         hub: "LabHub",
-        cartridge_id: "tessyr.logic-gates",
+        cartridge_id: "devteam.circuit-zero",
         hex_q: 2,
         hex_r: -1,
         state: "fogged",
@@ -364,6 +382,111 @@ pub fn seed_syllabus_if_empty(conn: &Connection) -> Result<(), rusqlite::Error> 
             node.prerequisites_json,
             node.shortcuts_json,
         ])?;
+    }
+    Ok(())
+}
+
+pub fn migrate_starter_cartridge_ids(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let mappings = [
+        ("n2_kinematics_1d", "devteam.vector-breach"),
+        ("n3_vectors_2d", "devteam.vector-breach"),
+        ("n4_newtons_laws", "devteam.error-ledger"),
+        ("n5_energy_work", "devteam.formula-web"),
+        ("n7_algebra_quadratics", "devteam.formula-web"),
+        ("n10_ohms_circuits", "devteam.circuit-zero"),
+        ("n11_logic_gates", "devteam.circuit-zero"),
+    ];
+    for (node_id, cartridge_id) in mappings {
+        conn.execute(
+            "UPDATE syllabus_nodes SET cartridge_id = ?1 WHERE id = ?2 AND cartridge_id LIKE 'tessyr.%'",
+            params![cartridge_id, node_id],
+        )?;
+    }
+    Ok(())
+}
+
+struct SeedReference {
+    title: &'static str,
+    url: &'static str,
+    topic_tag: &'static str,
+    body: &'static str,
+}
+
+const SEED_REFERENCES: &[SeedReference] = &[
+    SeedReference {
+        title: "1D & Projectile Kinematics",
+        url: "tessyr://ref/kinematics",
+        topic_tag: "physics:kinematics",
+        body: "Constant acceleration equations: v = u + a*t | s = u*t + 0.5*a*t^2 | v^2 = u^2 + 2*a*s. Horizontal velocity stays constant (vx = v0*cos(theta)) while vertical motion experiences g = 9.81 m/s^2 downward.",
+    },
+    SeedReference {
+        title: "2D Vectors & Ricochet Components",
+        url: "tessyr://ref/vectors",
+        topic_tag: "physics:vectors",
+        body: "Decompose magnitude v at angle theta into vx = v*cos(theta) and vy = v*sin(theta). Resultant magnitude |v| = sqrt(vx^2 + vy^2). Specular reflection off a vertical shield flips vx -> -vx.",
+    },
+    SeedReference {
+        title: "Newton's Laws & Free-Body Diagrams",
+        url: "tessyr://ref/dynamics",
+        topic_tag: "physics:dynamics",
+        body: "Net force equals mass times acceleration: F_net = m*a. Always resolve forces along perpendicular axes and check signs on normal, friction (f = mu*N), and tension vectors.",
+    },
+    SeedReference {
+        title: "Work, Kinetic & Potential Energy",
+        url: "tessyr://ref/energy",
+        topic_tag: "physics:energy",
+        body: "Work W = F*d*cos(theta). Kinetic energy K = 0.5*m*v^2. Gravitational potential energy U = m*g*h. In conservative systems, K_i + U_i = K_f + U_f.",
+    },
+    SeedReference {
+        title: "Linear Momentum & Collisions",
+        url: "tessyr://ref/momentum",
+        topic_tag: "physics:momentum",
+        body: "Momentum p = m*v. Impulse J = F*dt = delta(p). Total momentum is conserved in isolated collisions: m1*u1 + m2*u2 = m1*v1 + m2*v2.",
+    },
+    SeedReference {
+        title: "Quadratic Equations & Discriminant",
+        url: "tessyr://ref/algebra",
+        topic_tag: "math:algebra",
+        body: "Standard form a*x^2 + b*x + c = 0. Quadratic formula x = (-b +/- sqrt(b^2 - 4*a*c)) / (2*a). Discriminant D = b^2 - 4*a*c determines real root count.",
+    },
+    SeedReference {
+        title: "Trigonometry & Harmonic Waves",
+        url: "tessyr://ref/trigonometry",
+        topic_tag: "math:trigonometry",
+        body: "Wave speed v = f*lambda where f = 1/T. Identity sin^2(theta) + cos^2(theta) = 1. Simple harmonic displacement x(t) = A*cos(omega*t + phi).",
+    },
+    SeedReference {
+        title: "Optics: Snell's Law & Lenses",
+        url: "tessyr://ref/optics",
+        topic_tag: "physics:optics",
+        body: "Snell's Law: n1*sin(theta1) = n2*sin(theta2). Thin lens equation: 1/f = 1/u + 1/v. Total internal reflection occurs when theta1 > arcsin(n2/n1) for n1 > n2.",
+    },
+    SeedReference {
+        title: "Ohm's Law & DC Circuit Power",
+        url: "tessyr://ref/circuits",
+        topic_tag: "physics:circuits",
+        body: "Ohm's Law: V = I*R. Electrical power P = I*V = I^2*R = V^2/R. Series resistance adds (R_eq = R1 + R2); a zero-resistance bypass across a source causes a short circuit.",
+    },
+    SeedReference {
+        title: "Boolean Logic & Digital Gates",
+        url: "tessyr://ref/logic",
+        topic_tag: "cs:logic",
+        body: "AND outputs 1 iff A=1 and B=1. OR outputs 1 if A=1 or B=1. XOR outputs 1 when A != B. NOT inverts a single input (~A). De Morgan's laws: ~(A & B) = ~A | ~B.",
+    },
+];
+
+pub fn seed_references_if_empty(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM references_fts", [], |row| row.get(0))?;
+    if count > 0 {
+        return Ok(());
+    }
+
+    let mut stmt = conn.prepare(
+        "INSERT INTO references_fts (title, url, topic_tag, body, fetched_at)
+         VALUES (?1, ?2, ?3, ?4, '2026-01-01T00:00:00Z')",
+    )?;
+    for r in SEED_REFERENCES {
+        stmt.execute(params![r.title, r.url, r.topic_tag, r.body])?;
     }
     Ok(())
 }
@@ -537,38 +660,6 @@ pub fn kv_keys_impl(conn: &Connection, cartridge_id: &str) -> Result<Vec<String>
     Ok(keys)
 }
 
-fn append_merkle_receipt(
-    conn: &Connection,
-    node_id: &str,
-    prompt_hash: &str,
-    elapsed_ms: i64,
-    difficulty: i64,
-    timestamp: i64,
-) -> Result<(), String> {
-    let prev_hash: String = conn
-        .query_row(
-            "SELECT hash FROM merkle_receipts ORDER BY id DESC LIMIT 1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-        .unwrap_or_else(|| "0".repeat(64));
-
-    let payload = format!("{prev_hash}|{node_id}|{prompt_hash}|{elapsed_ms}|{difficulty}|{timestamp}");
-    let digest = Sha256::digest(payload.as_bytes());
-    let hash = hex::encode(digest);
-
-    conn.execute(
-        "INSERT INTO merkle_receipts (prev_hash, node_id, prompt_hash, elapsed_ms, difficulty, timestamp, hash)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![prev_hash, node_id, prompt_hash, elapsed_ms, difficulty, timestamp, hash],
-    )
-    .map_err(|e| e.to_string())?;
-
-    Ok(())
-}
-
 pub fn submit_mastery_attempt_impl(
     conn: &Connection,
     node_id: &str,
@@ -646,8 +737,6 @@ pub fn submit_mastery_attempt_impl(
     )
     .map_err(|e| e.to_string())?;
 
-    append_merkle_receipt(conn, node_id, prompt_hash, elapsed_ms, difficulty, now)?;
-
     let new_mastery = (current_mastery + 1).min(5);
     let new_state = "cleared".to_string();
 
@@ -699,6 +788,9 @@ pub fn submit_mastery_attempt_impl(
         }
     }
 
+    // Append chained Merkle receipt and update vault metadata (root, bitmask, +5 credits).
+    receipts::append_merkle_receipt(conn, node_id, prompt_hash, elapsed_ms, difficulty, now)?;
+
     Ok(MasteryResult {
         accepted: true,
         code: "ACCEPTED".to_string(),
@@ -709,14 +801,158 @@ pub fn submit_mastery_attempt_impl(
     })
 }
 
-pub fn buddy_query_impl(context_tag: String, query: String) -> BuddyStubResponse {
-    BuddyStubResponse {
-        mode: "ZERO_WEIGHT_MODE".to_string(),
-        context_tag: context_tag.clone(),
-        message: format!(
-            "[ZERO_WEIGHT_MODE] Offline stub active for '{context_tag}'. Query received: \"{query}\""
-        ),
+fn sanitize_fts_query(raw: &str) -> String {
+    let tokens: Vec<String> = raw
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| s.len() >= 2)
+        .map(|s| format!("{s}*"))
+        .collect();
+    tokens.join(" OR ")
+}
+
+fn formulas_for_topic(topic_tag: &str) -> Vec<String> {
+    match topic_tag {
+        "physics:kinematics" => vec![
+            "v = u + a*t".to_string(),
+            "s = u*t + 0.5*a*t^2".to_string(),
+            "v^2 = u^2 + 2*a*s".to_string(),
+        ],
+        "physics:vectors" => vec![
+            "vx = v*cos(theta), vy = v*sin(theta)".to_string(),
+            "|v| = sqrt(vx^2 + vy^2)".to_string(),
+        ],
+        "physics:dynamics" => vec![
+            "F_net = m*a".to_string(),
+            "f_k = mu_k * N".to_string(),
+        ],
+        "physics:energy" => vec![
+            "K = 0.5*m*v^2".to_string(),
+            "U = m*g*h".to_string(),
+            "W = F*d*cos(theta)".to_string(),
+        ],
+        "physics:momentum" => vec![
+            "p = m*v".to_string(),
+            "J = F*dt = delta(p)".to_string(),
+        ],
+        "math:algebra" => vec![
+            "a*x^2 + b*x + c = 0".to_string(),
+            "x = (-b +/- sqrt(b^2 - 4*a*c)) / (2*a)".to_string(),
+        ],
+        "math:trigonometry" => vec![
+            "v = f*lambda".to_string(),
+            "sin^2(theta) + cos^2(theta) = 1".to_string(),
+        ],
+        "physics:optics" => vec![
+            "n1*sin(theta1) = n2*sin(theta2)".to_string(),
+            "1/f = 1/u + 1/v".to_string(),
+        ],
+        "physics:circuits" => vec![
+            "V = I*R".to_string(),
+            "P = I*V = I^2*R".to_string(),
+        ],
+        "cs:logic" => vec![
+            "AND: A & B | OR: A | B | XOR: A ^ B".to_string(),
+            "De Morgan: ~(A & B) = ~A | ~B".to_string(),
+        ],
+        _ => vec!["v = u + a*t".to_string(), "V = I*R".to_string()],
     }
+}
+
+pub fn buddy_query_impl(
+    conn: &Connection,
+    context_tag: &str,
+    query: &str,
+) -> Result<BuddyResponse, String> {
+    let fts_expr = sanitize_fts_query(query);
+    let mut snippets = Vec::new();
+
+    if !fts_expr.is_empty() {
+        let mut stmt = conn
+            .prepare(
+                "SELECT title, topic_tag, body
+                 FROM references_fts
+                 WHERE references_fts MATCH ?1
+                 ORDER BY rank
+                 LIMIT 3",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![fts_expr], |row| {
+                Ok(BuddySnippet {
+                    title: row.get(0)?,
+                    topic_tag: row.get(1)?,
+                    excerpt: row.get(2)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        for r in rows {
+            snippets.push(r.map_err(|e| e.to_string())?);
+        }
+    }
+
+    // Topic-tag fallback if FTS MATCH returned nothing (or query was empty/punctuation).
+    if snippets.is_empty() && !context_tag.is_empty() {
+        let mut stmt = conn
+            .prepare(
+                "SELECT title, topic_tag, body
+                 FROM references_fts
+                 WHERE topic_tag = ?1
+                 LIMIT 2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![context_tag], |row| {
+                Ok(BuddySnippet {
+                    title: row.get(0)?,
+                    topic_tag: row.get(1)?,
+                    excerpt: row.get(2)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        for r in rows {
+            snippets.push(r.map_err(|e| e.to_string())?);
+        }
+    }
+
+    let next_node_suggestion: Option<String> = conn
+        .query_row(
+            "SELECT id || ' — ' || title FROM syllabus_nodes
+             WHERE state = 'frontier'
+             ORDER BY rowid ASC
+             LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+
+    let mut hints = Vec::new();
+    if let Some(first) = snippets.first() {
+        hints.push(format!("Reference: {} — {}", first.title, first.excerpt));
+    } else {
+        hints.push(format!(
+            "No exact FTS match for \"{query}\". Review '{context_tag}' fundamentals in Formula-Web."
+        ));
+    }
+    if let Some(ref next_node) = next_node_suggestion {
+        hints.push(format!("Next unlocked frontier node: {next_node}"));
+    }
+
+    let effective_tag = snippets
+        .first()
+        .map(|s| s.topic_tag.as_str())
+        .unwrap_or(context_tag);
+    let formulas = formulas_for_topic(effective_tag);
+
+    Ok(BuddyResponse {
+        mode: "ZERO_WEIGHT_MODE".to_string(),
+        badge: "Buddy · Fast Offline Mode (0 MB)".to_string(),
+        context_tag: context_tag.to_string(),
+        hints,
+        formulas,
+        next_node_suggestion,
+        snippets,
+    })
 }
 
 // --- Tauri Commands ---
@@ -789,8 +1025,13 @@ pub fn submit_mastery_attempt(
 }
 
 #[tauri::command]
-pub fn buddy_query(context_tag: String, query: String) -> Result<BuddyStubResponse, String> {
-    Ok(buddy_query_impl(context_tag, query))
+pub fn buddy_query(
+    state: State<'_, DbState>,
+    context_tag: String,
+    query: String,
+) -> Result<BuddyResponse, String> {
+    let conn = state.conn.lock().map_err(|e| format!("DB lock error: {e}"))?;
+    buddy_query_impl(&conn, &context_tag, &query)
 }
 
 #[cfg(test)]
@@ -820,13 +1061,12 @@ mod tests {
         let fogged_count = state.nodes.iter().filter(|n| n.state == "fogged").count();
         assert_eq!(fogged_count, 11);
 
-        // Verify FTS5 virtual table is queryable.
-        conn.execute(
-            "INSERT INTO references_fts (title, url, topic_tag, body, fetched_at)
-             VALUES ('Kinematics', 'https://example.com', 'physics:kinematics', 'v = u + at', '2026-01-01')",
-            [],
-        )
-        .expect("FTS5 insert should succeed");
+        // Verify 10 seeded FTS5 references exist and FTS5 MATCH is queryable.
+        let seeded_refs: i64 = conn
+            .query_row("SELECT COUNT(*) FROM references_fts", [], |row| row.get(0))
+            .expect("references_fts count should succeed");
+        assert_eq!(seeded_refs, 10);
+
         let fts_hits: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM references_fts WHERE references_fts MATCH 'kinematics'",
@@ -834,7 +1074,7 @@ mod tests {
                 |row| row.get(0),
             )
             .expect("FTS5 query should succeed");
-        assert_eq!(fts_hits, 1);
+        assert!(fts_hits >= 1);
     }
 
     #[test]
@@ -950,6 +1190,105 @@ mod tests {
             .find(|n| n.id == "n2_kinematics_1d")
             .unwrap();
         assert_eq!(n2.state, "frontier");
+        assert_eq!(n2.cartridge_id, "devteam.vector-breach");
         assert_eq!(state.receipt_count, 1);
+    }
+
+    #[test]
+    fn merkle_chain_pass_and_tamper_detection() {
+        let db = DbState::open_in_memory().unwrap();
+        let conn = db.conn.lock().unwrap();
+
+        let r1 = submit_mastery_attempt_impl(
+            &conn,
+            "n1_sdk_selftest",
+            "devteam.sdk-selftest",
+            "hash_m1",
+            1200,
+            1,
+            1.0,
+            "sess_merkle",
+        )
+        .unwrap();
+        assert!(r1.accepted);
+
+        let r2 = submit_mastery_attempt_impl(
+            &conn,
+            "n2_kinematics_1d",
+            "devteam.vector-breach",
+            "hash_m2",
+            1800,
+            2,
+            1.0,
+            "sess_merkle",
+        )
+        .unwrap();
+        assert!(r2.accepted);
+
+        let pass_report = receipts::verify_merkle_chain_impl(&conn).unwrap();
+        assert_eq!(pass_report.status, "PASS");
+        assert_eq!(pass_report.total_receipts, 2);
+        assert_eq!(pass_report.broken_at_id, None);
+        assert_eq!(pass_report.recomputed_root, pass_report.stored_root);
+
+        // Tamper with receipt #1 elapsed_ms directly in SQLite
+        conn.execute(
+            "UPDATE merkle_receipts SET elapsed_ms = 9999 WHERE id = 1",
+            [],
+        )
+        .unwrap();
+
+        let tamper_report = receipts::verify_merkle_chain_impl(&conn).unwrap();
+        assert_eq!(tamper_report.status, "TAMPERED");
+        assert_eq!(tamper_report.broken_at_id, Some(1));
+    }
+
+    #[test]
+    fn break_room_credits_mint_and_deduct() {
+        let db = DbState::open_in_memory().unwrap();
+        let conn = db.conn.lock().unwrap();
+
+        let initial = receipts::get_vault_state_impl(&conn).unwrap();
+        assert_eq!(initial.break_room_credits, 5);
+
+        // Clearing a node mints +5 credits -> 10
+        submit_mastery_attempt_impl(
+            &conn,
+            "n1_sdk_selftest",
+            "devteam.sdk-selftest",
+            "hash_credit",
+            1200,
+            1,
+            1.0,
+            "sess_credit",
+        )
+        .unwrap();
+
+        let after_mint = receipts::get_vault_state_impl(&conn).unwrap();
+        assert_eq!(after_mint.break_room_credits, 10);
+
+        let rem = receipts::deduct_break_room_credit_impl(&conn, 4).unwrap();
+        assert_eq!(rem, 6);
+
+        let err = receipts::deduct_break_room_credit_impl(&conn, 7).unwrap_err();
+        assert_eq!(err, "INSUFFICIENT_BREAK_CREDITS");
+    }
+
+    #[test]
+    fn fts5_buddy_query_returns_snippets_and_frontier_suggestion() {
+        let db = DbState::open_in_memory().unwrap();
+        let conn = db.conn.lock().unwrap();
+
+        let res = buddy_query_impl(&conn, "physics:circuits", "Ohm resistance").unwrap();
+        assert_eq!(res.mode, "ZERO_WEIGHT_MODE");
+        assert_eq!(res.badge, "Buddy · Fast Offline Mode (0 MB)");
+        assert!(!res.snippets.is_empty());
+        assert!(res.snippets.iter().any(|s| s.topic_tag == "physics:circuits"));
+        assert!(!res.formulas.is_empty());
+        assert!(res
+            .next_node_suggestion
+            .as_deref()
+            .unwrap_or("")
+            .contains("n1_sdk_selftest"));
     }
 }

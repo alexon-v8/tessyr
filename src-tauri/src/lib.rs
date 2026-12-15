@@ -1,4 +1,5 @@
 pub mod db;
+pub mod receipts;
 
 use db::DbState;
 use tauri::Manager;
@@ -24,6 +25,11 @@ pub fn run() {
             db::kv_keys,
             db::submit_mastery_attempt,
             db::buddy_query,
+            receipts::get_vault_state,
+            receipts::verify_merkle_chain,
+            receipts::deduct_break_room_credit,
+            receipts::set_avatar_dna,
+            receipts::save_ghost_trace,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

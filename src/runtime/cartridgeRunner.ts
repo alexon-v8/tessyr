@@ -3,6 +3,7 @@ import type {
   CartridgeManifest,
   HubType,
   MasteryResult,
+  SessionContext,
   WatchdogStatus,
 } from '../types/tessyr';
 import { buildHubSdkShim } from './hubSdkGuest';
@@ -29,10 +30,12 @@ export interface CartridgeRunnerOptions {
   container: HTMLElement;
   manifest: CartridgeManifest;
   nodeId: string;
+  seed?: string;
   onMasteryUpdate?: (result: MasteryResult) => void;
   onWatchdogHalt?: (message: string) => void;
   onWatchdogStatus?: (status: WatchdogStatus) => void;
   onReady?: () => void;
+  onError?: (error: Error) => void;
 }
 
 function utf8ByteLength(value: string): number {
@@ -101,12 +104,15 @@ function injectHeadPayload(entryHtml: string, headPayload: string): string {
 export class CartridgeRunner {
   private readonly options: CartridgeRunnerOptions;
   private readonly sessionId: string;
+  private readonly sessionContext: SessionContext;
+  private readonly keyframes: unknown[] = [];
   private iframe: HTMLIFrameElement | null = null;
   private status: WatchdogStatus = 'starting';
   private pingIntervalId: number | null = null;
   private pongTimeoutId: number | null = null;
   private pendingNonce: string | null = null;
   private destroyed = false;
+  private mountStarted = false;
 
   private readonly boundMessageHandler: (event: MessageEvent) => void;
 
@@ -114,6 +120,13 @@ export class CartridgeRunner {
     validateCartridgeManifest(options.manifest);
     this.options = options;
     this.sessionId = generateSessionId();
+    this.sessionContext = {
+      nodeId: options.nodeId,
+      cartridgeId: options.manifest.id,
+      topicTag: options.manifest.topicTag,
+      seed: options.seed ?? 'default',
+      subMode: options.manifest.subMode ?? 'study-game',
+    };
     this.boundMessageHandler = this.handleWindowMessage.bind(this);
     this.mount();
   }
@@ -123,15 +136,42 @@ export class CartridgeRunner {
   }
 
   public mount(): void {
+    if (this.destroyed || this.iframe || this.mountStarted) return;
+    this.mountStarted = true;
+    this.setStatus('starting');
+
+    if (this.sessionContext.subMode === 'break-room') {
+      backend
+        .deductBreakRoomCredit(1)
+        .then(() => {
+          if (!this.destroyed) {
+            this.mountIframe();
+          }
+        })
+        .catch((err) => {
+          if (this.destroyed) return;
+          const error = err instanceof Error ? err : new Error(String(err));
+          this.setStatus('halted');
+          this.options.onError?.(error);
+          this.options.onWatchdogHalt?.(error.message || 'INSUFFICIENT_BREAK_CREDITS');
+        });
+      return;
+    }
+
+    this.mountIframe();
+  }
+
+  private mountIframe(): void {
     if (this.destroyed || this.iframe) return;
 
-    this.setStatus('starting');
     const shim = buildHubSdkShim({
       sessionId: this.sessionId,
-      cartridgeId: this.options.manifest.id,
-      nodeId: this.options.nodeId,
-      topicTag: this.options.manifest.topicTag,
+      cartridgeId: this.sessionContext.cartridgeId,
+      nodeId: this.sessionContext.nodeId,
+      topicTag: this.sessionContext.topicTag,
       hub: this.options.manifest.hub,
+      seed: this.sessionContext.seed,
+      subMode: this.sessionContext.subMode,
     });
 
     const headPayload = `${CSP_META_TAG}\n<script>\n${shim}\n</script>`;
@@ -329,7 +369,11 @@ export class CartridgeRunner {
           this.setStatus('alive');
         }
         this.options.onReady?.();
-        return { ok: true, sessionId: this.sessionId };
+        return {
+          ok: true,
+          sessionId: this.sessionId,
+          ...this.sessionContext,
+        };
 
       case 'storage.get':
         return backend.kvGet(cartridgeId, String(params.key ?? ''));
@@ -350,23 +394,39 @@ export class CartridgeRunner {
         return backend.kvKeys(cartridgeId);
 
       case 'mastery.submitAttempt': {
+        const elapsedMs = Number(params.elapsedMs ?? 0);
         const result = await backend.submitMasteryAttempt({
           nodeId: this.options.nodeId,
           cartridgeId,
           promptHash: String(params.promptHash ?? ''),
-          elapsedMs: Number(params.elapsedMs ?? 0),
+          elapsedMs,
           difficulty: Number(params.difficulty ?? 1),
           score: Number(params.score ?? 1),
           sessionId: this.sessionId,
         });
         if (result.accepted) {
+          if (this.keyframes.length > 0) {
+            try {
+              await backend.saveGhostTrace(
+                cartridgeId,
+                this.sessionContext.seed,
+                elapsedMs,
+                JSON.stringify(this.keyframes),
+              );
+            } catch {
+              // Ghost trace persistence is best-effort
+            }
+          }
           this.options.onMasteryUpdate?.(result);
         }
         return result;
       }
 
       case 'telemetry.recordKeyframe':
-        return { recorded: true };
+        if (params.data !== undefined) {
+          this.keyframes.push(params.data);
+        }
+        return { recorded: true, count: this.keyframes.length };
 
       case 'ai.reason':
         return backend.buddyQuery(
