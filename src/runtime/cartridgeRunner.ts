@@ -480,9 +480,10 @@ export class CartridgeRunner {
         return { recorded: true, count: this.keyframes.length };
 
       case 'ai.reason':
-        return backend.buddyQuery(
-          this.options.manifest.topicTag,
+        return backend.llmReason(
           String(params.prompt ?? ''),
+          this.options.manifest.topicTag,
+          'socratic',
         );
 
       case 'ai.searchReferences':

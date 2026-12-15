@@ -1,23 +1,39 @@
 import backend from '../bridge/backend';
-import type { BuddyResponse } from '../types/tessyr';
+import type {
+  BuddyMode,
+  BuddyResponse,
+  LlmReasonResult,
+} from '../types/tessyr';
+
+export interface BuddyDrawerOptions {
+  onNavigateToModels?: () => void;
+}
 
 export class BuddyDrawer {
   private readonly fabEl: HTMLButtonElement;
   private readonly backdropEl: HTMLElement;
   private readonly drawerEl: HTMLElement;
+  private readonly onNavigateToModels?: () => void;
 
   private isOpen = false;
+  private mode: BuddyMode = 'socratic';
   private contextTag = 'physics:kinematics';
   private queryText = '';
   private loading = false;
-  private response: BuddyResponse | null = null;
+  private buddyResponse: BuddyResponse | null = null;
+  private llmResult: LlmReasonResult | null = null;
+  private selectedFlawStep: number | null = null;
+  private counterExampleText = '';
+  private duelVerdictMsg = '';
   private errorMsg: string | null = null;
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, options?: BuddyDrawerOptions) {
+    this.onNavigateToModels = options?.onNavigateToModels;
+
     this.fabEl = document.createElement('button');
     this.fabEl.type = 'button';
     this.fabEl.className = 'buddy-fab';
-    this.fabEl.title = 'Ask Buddy (Zero-Weight Mode)';
+    this.fabEl.title = 'Ask Buddy';
     this.fabEl.setAttribute('aria-label', 'Open Buddy Drawer');
     this.fabEl.innerHTML = `<span class="buddy-fab-icon">✦</span>`;
 
@@ -57,7 +73,7 @@ export class BuddyDrawer {
     if (initialQuery) {
       this.queryText = initialQuery;
       void this.runQuery(initialQuery);
-    } else if (!this.response) {
+    } else if (!this.llmResult) {
       void this.runQuery('key formulas and strategy');
     }
   }
@@ -73,9 +89,16 @@ export class BuddyDrawer {
     this.queryText = trimmed;
     this.loading = true;
     this.errorMsg = null;
+    this.selectedFlawStep = null;
+    this.duelVerdictMsg = '';
     this.render();
     try {
-      this.response = await backend.buddyQuery(this.contextTag, trimmed);
+      const [llm, fts] = await Promise.all([
+        backend.llmReason(trimmed, this.contextTag, this.mode),
+        backend.buddyQuery(this.contextTag, trimmed),
+      ]);
+      this.llmResult = llm;
+      this.buddyResponse = fts;
     } catch (err) {
       this.errorMsg = err instanceof Error ? err.message : String(err);
     } finally {
@@ -84,18 +107,49 @@ export class BuddyDrawer {
     }
   }
 
+  private verifyDuel(): void {
+    const duel = this.llmResult?.duelStep;
+    if (!duel) return;
+    if (this.selectedFlawStep === null) {
+      this.duelVerdictMsg = 'Select the step that contains the deliberate flaw first.';
+      this.render();
+      return;
+    }
+    if (this.counterExampleText.trim().length < 4) {
+      this.duelVerdictMsg = 'Enter a brief counter-example or correction to win the duel.';
+      this.render();
+      return;
+    }
+    if (this.selectedFlawStep === duel.flawStepIndex) {
+      this.duelVerdictMsg = `Duel Won! You spotted Step ${duel.flawStepIndex + 1} as the deliberate flaw.`;
+    } else {
+      this.duelVerdictMsg = `Not quite — Step ${this.selectedFlawStep + 1} is valid. Re-check the units/signs in the other steps!`;
+    }
+    this.render();
+  }
+
   private render(): void {
+    const engineLabel =
+      this.llmResult?.engine === 'gemma-4-e2b'
+        ? 'Gemma 4-E2B (Local)'
+        : 'Buddy · Fast Offline Mode (0 MB)';
+
     this.drawerEl.innerHTML = `
       <div class="buddy-drawer-header">
         <div class="buddy-drawer-title-row">
-          <span class="buddy-status-badge">Buddy · Fast Offline Mode (0 MB)</span>
+          <span class="buddy-status-badge">${engineLabel}</span>
           <button type="button" class="node-sheet-close" data-action="close" aria-label="Close Buddy">✕</button>
         </div>
         <div class="buddy-drawer-meta">
           <span class="badge badge-topic" data-context-pill></span>
-          <button type="button" class="buddy-upgrade-slot" disabled title="On-device local LLM arrives in Phase 4">
-            Upgrade: Gemma 4-E2B (Phase 4)
+          <button type="button" class="buddy-upgrade-btn" data-action="upgrade-models">
+            Upgrade: Gemma 4-E2B
           </button>
+        </div>
+        <div class="buddy-mode-tabs">
+          <button type="button" class="hub-filter-pill${this.mode === 'socratic' ? ' is-active' : ''}" data-buddy-mode="socratic">Socratic Co-Pilot</button>
+          <button type="button" class="hub-filter-pill${this.mode === 'devils-advocate' ? ' is-active' : ''}" data-buddy-mode="devils-advocate">Devil's-Advocate</button>
+          <button type="button" class="hub-filter-pill${this.mode === 'anti-slop' ? ' is-active' : ''}" data-buddy-mode="anti-slop">Anti-Slop-Lens</button>
         </div>
       </div>
 
@@ -103,12 +157,12 @@ export class BuddyDrawer {
         <input
           type="text"
           class="buddy-input"
-          placeholder="Ask a formula, concept, or next-step question…"
+          placeholder="Ask a formula, concept, or challenge Buddy…"
           aria-label="Ask Buddy"
         />
         <div class="buddy-query-actions">
           <button type="submit" class="btn btn-amber" ${this.loading ? 'disabled' : ''}>
-            ${this.loading ? 'Searching…' : 'Ask Buddy'}
+            ${this.loading ? 'Thinking…' : 'Ask Buddy'}
           </button>
           <button type="button" class="btn btn-secondary" data-action="quick-hint" ${this.loading ? 'disabled' : ''}>
             Quick Hint
@@ -135,6 +189,23 @@ export class BuddyDrawer {
       ?.addEventListener('click', () => this.close());
 
     this.drawerEl
+      .querySelector('[data-action="upgrade-models"]')
+      ?.addEventListener('click', () => {
+        this.close();
+        this.onNavigateToModels?.();
+      });
+
+    this.drawerEl.querySelectorAll('[data-buddy-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = (btn as HTMLElement).dataset.buddyMode as BuddyMode;
+        if (nextMode !== this.mode) {
+          this.mode = nextMode;
+          void this.runQuery(this.queryText || 'key formulas and strategy');
+        }
+      });
+    });
+
+    this.drawerEl
       .querySelector('.buddy-query-form')
       ?.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -156,13 +227,101 @@ export class BuddyDrawer {
       return;
     }
 
-    if (!this.response) {
-      resultsEl.innerHTML = `<p class="buddy-empty-note">Zero-Weight Buddy searches local FTS5 study notes and suggests your next unlocked route with 0 MB model RAM.</p>`;
-      return;
+    if (this.llmResult) {
+      this.renderLlmResult(resultsEl, this.llmResult);
     }
 
-    const r = this.response;
+    if (this.buddyResponse && this.mode === 'socratic') {
+      this.renderFtsSnippets(resultsEl, this.buddyResponse);
+    }
+  }
 
+  private renderLlmResult(resultsEl: HTMLElement, res: LlmReasonResult): void {
+    const headerCard = document.createElement('div');
+    headerCard.className = 'buddy-section-card is-route';
+    headerCard.innerHTML = `
+      <div class="buddy-drawer-meta">
+        <span class="buddy-section-label">${res.mode.toUpperCase()}</span>
+        <span class="badge">${res.prefixPinned ? 'Prefix Pinned' : 'Cold'} · Δ${res.deltaTokens} tok</span>
+      </div>
+      <div class="buddy-section-text"></div>
+    `;
+    headerCard.querySelector('.buddy-section-text')!.textContent = res.text;
+    resultsEl.appendChild(headerCard);
+
+    if (res.mode === 'devils-advocate' && res.duelStep) {
+      const duelCard = document.createElement('div');
+      duelCard.className = 'buddy-section-card';
+      duelCard.innerHTML = `<span class="buddy-section-label">SPOT THE DELIBERATE FLAW (3-STEP DUEL)</span>`;
+
+      res.duelStep.steps.forEach((stepText, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `duel-step-btn${this.selectedFlawStep === idx ? ' is-selected' : ''}`;
+        btn.textContent = `Step ${idx + 1}: ${stepText}`;
+        btn.addEventListener('click', () => {
+          this.selectedFlawStep = idx;
+          this.render();
+        });
+        duelCard.appendChild(btn);
+      });
+
+      const counterInput = document.createElement('input');
+      counterInput.type = 'text';
+      counterInput.className = 'buddy-input';
+      counterInput.placeholder = 'State your counter-example or fix…';
+      counterInput.value = this.counterExampleText;
+      counterInput.addEventListener('input', () => {
+        this.counterExampleText = counterInput.value;
+      });
+      duelCard.appendChild(counterInput);
+
+      const submitBtn = document.createElement('button');
+      submitBtn.type = 'button';
+      submitBtn.className = 'btn btn-amber';
+      submitBtn.textContent = 'Submit Counter-Example';
+      submitBtn.addEventListener('click', () => this.verifyDuel());
+      duelCard.appendChild(submitBtn);
+
+      if (this.duelVerdictMsg) {
+        const verdict = document.createElement('div');
+        verdict.className = `integrity-banner ${
+          this.duelVerdictMsg.startsWith('Duel Won') ? 'is-pass' : 'is-tampered'
+        }`;
+        verdict.textContent = this.duelVerdictMsg;
+        duelCard.appendChild(verdict);
+      }
+
+      resultsEl.appendChild(duelCard);
+    }
+
+    if (res.mode === 'anti-slop' && res.antiSlopTags) {
+      const slopCard = document.createElement('div');
+      slopCard.className = 'buddy-section-card';
+      slopCard.innerHTML = `<span class="buddy-section-label">ANTI-SLOP-LENS VERIFICATION</span>`;
+
+      for (const item of res.antiSlopTags) {
+        const row = document.createElement('div');
+        row.className = 'antislop-row';
+        const pillClass =
+          item.verdict === 'verified'
+            ? 'is-verified'
+            : item.verdict === 'simplified'
+              ? 'is-simplified'
+              : 'is-unverified';
+        row.innerHTML = `
+          <span class="antislop-pill ${pillClass}">${item.verdict.toUpperCase()}</span>
+          <span class="antislop-text"></span>
+        `;
+        row.querySelector('.antislop-text')!.textContent =
+          item.text + (item.sourceTitle ? ` [${item.sourceTitle}]` : '');
+        slopCard.appendChild(row);
+      }
+      resultsEl.appendChild(slopCard);
+    }
+  }
+
+  private renderFtsSnippets(resultsEl: HTMLElement, r: BuddyResponse): void {
     if (r.nextNodeSuggestion) {
       const nextCard = document.createElement('div');
       nextCard.className = 'buddy-section-card is-route';
@@ -170,22 +329,8 @@ export class BuddyDrawer {
         <span class="buddy-section-label">NEXT ROUTE SUGGESTION</span>
         <div class="buddy-section-text"></div>
       `;
-      const textEl = nextCard.querySelector('.buddy-section-text');
-      if (textEl) textEl.textContent = r.nextNodeSuggestion;
+      nextCard.querySelector('.buddy-section-text')!.textContent = r.nextNodeSuggestion;
       resultsEl.appendChild(nextCard);
-    }
-
-    if (r.hints.length > 0) {
-      const hintsCard = document.createElement('div');
-      hintsCard.className = 'buddy-section-card';
-      hintsCard.innerHTML = `<span class="buddy-section-label">HEURISTIC HINTS</span><ul class="buddy-list"></ul>`;
-      const ul = hintsCard.querySelector('.buddy-list')!;
-      for (const h of r.hints) {
-        const li = document.createElement('li');
-        li.textContent = h;
-        ul.appendChild(li);
-      }
-      resultsEl.appendChild(hintsCard);
     }
 
     if (r.formulas.length > 0) {

@@ -1,4 +1,5 @@
 import backend from '../bridge/backend';
+import { ModelManager } from '../components/ModelManager';
 import type { IntegrityReport, VaultState } from '../types/tessyr';
 import {
   formatDna,
@@ -9,6 +10,7 @@ import {
 
 export class VaultView {
   private readonly container: HTMLElement;
+  private modelManager: ModelManager | null = null;
   private vaultState: VaultState | null = null;
   private integrityReport: IntegrityReport | null = null;
   private verifying = false;
@@ -24,6 +26,7 @@ export class VaultView {
     try {
       this.vaultState = await backend.getVaultState();
       this.render();
+      await this.modelManager?.refresh();
     } catch (err) {
       this.container.innerHTML = `
         <div class="subview-scroll">
@@ -152,6 +155,8 @@ export class VaultView {
           <div class="vault-integrity-slot"></div>
           <div class="vault-receipt-list"></div>
         </div>
+
+        <div data-model-manager-host></div>
       </div>
     `;
 
@@ -222,6 +227,11 @@ export class VaultView {
           `${rec.nodeId} · ${rec.elapsedMs}ms · ${timeStr}`;
         listEl.appendChild(row);
       }
+    }
+
+    const mmHost = this.container.querySelector('[data-model-manager-host]') as HTMLElement | null;
+    if (mmHost) {
+      this.modelManager = new ModelManager(mmHost);
     }
   }
 }

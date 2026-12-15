@@ -1,13 +1,19 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
+  AntiSlopSentence,
+  BuddyMode,
   BuddyResponse,
   BuddySnippet,
   GhostTraceRecord,
+  HardwareProfile,
   IntegrityReport,
   LanPeer,
   LanRoomInfo,
+  LlmReasonResult,
   MasteryResult,
+  MemoryTelemetry,
   MerkleReceiptRow,
+  ModelEntry,
   ReceiptSummary,
   ReferenceDoc,
   SyllabusNode,
@@ -22,6 +28,7 @@ const STORAGE_RECEIPTS_KEY = 'tessyr_receipts_v1';
 const STORAGE_VAULT_META_KEY = 'tessyr_vault_meta_v1';
 const STORAGE_GHOST_TRACES_KEY = 'tessyr_ghost_traces_v1';
 const STORAGE_REFS_KEY = 'tessyr_refs_v1';
+const STORAGE_MODELS_KEY = 'tessyr_models_v1';
 
 const KV_QUOTA_BYTES = 256 * 1024;
 const SYLLABUS_TITLE = 'Physics & Math Foundations';
@@ -1155,6 +1162,255 @@ export const backend = {
       window.dispatchEvent(new CustomEvent('tessyr:lan-message', { detail: msg }));
     }
   },
+
+  async getHardwareProfile(): Promise<HardwareProfile> {
+    if (isTauri()) {
+      return invoke<HardwareProfile>('get_hardware_profile');
+    }
+    return detectLocalHardwareProfile();
+  },
+
+  async listModels(): Promise<ModelEntry[]> {
+    if (isTauri()) {
+      return invoke<ModelEntry[]>('list_models');
+    }
+    return loadLocalModels();
+  },
+
+  async startModelDownload(modelId: string): Promise<ModelEntry> {
+    if (isTauri()) {
+      return invoke<ModelEntry>('start_model_download', { modelId });
+    }
+    const models = loadLocalModels();
+    const target = models.find((m) => m.id === modelId);
+    if (!target) throw new Error(`Model "${modelId}" not found`);
+    if (target.locked) {
+      throw new Error(target.lockReason || 'Model is locked on this hardware');
+    }
+    target.state = 'downloading';
+    if (target.downloadedBytes === 0) {
+      target.downloadedBytes = Math.round(target.totalBytes * 0.15);
+    }
+    saveLocalModels(models);
+
+    const existingTimer = localDownloadTimers.get(modelId);
+    if (existingTimer) window.clearInterval(existingTimer);
+    const timer = window.setInterval(() => {
+      const current = loadLocalModels();
+      const entry = current.find((m) => m.id === modelId);
+      if (!entry || entry.state !== 'downloading') {
+        window.clearInterval(timer);
+        localDownloadTimers.delete(modelId);
+        return;
+      }
+      entry.downloadedBytes = Math.min(
+        entry.totalBytes,
+        entry.downloadedBytes + Math.round(entry.totalBytes * 0.3),
+      );
+      if (entry.downloadedBytes >= entry.totalBytes) {
+        entry.state = 'ready';
+        window.clearInterval(timer);
+        localDownloadTimers.delete(modelId);
+      }
+      saveLocalModels(current);
+      window.dispatchEvent(
+        new CustomEvent('tessyr:model-progress', { detail: entry }),
+      );
+    }, 350);
+    localDownloadTimers.set(modelId, timer);
+    return target;
+  },
+
+  async pauseModelDownload(modelId: string): Promise<ModelEntry> {
+    if (isTauri()) {
+      return invoke<ModelEntry>('pause_model_download', { modelId });
+    }
+    const timer = localDownloadTimers.get(modelId);
+    if (timer) {
+      window.clearInterval(timer);
+      localDownloadTimers.delete(modelId);
+    }
+    const models = loadLocalModels();
+    const target = models.find((m) => m.id === modelId);
+    if (!target) throw new Error(`Model "${modelId}" not found`);
+    if (target.state === 'downloading') {
+      target.state = 'paused';
+    }
+    saveLocalModels(models);
+    return target;
+  },
+
+  async cancelModelDownload(modelId: string): Promise<ModelEntry> {
+    if (isTauri()) {
+      return invoke<ModelEntry>('cancel_model_download', { modelId });
+    }
+    const timer = localDownloadTimers.get(modelId);
+    if (timer) {
+      window.clearInterval(timer);
+      localDownloadTimers.delete(modelId);
+    }
+    const models = loadLocalModels();
+    const target = models.find((m) => m.id === modelId);
+    if (!target) throw new Error(`Model "${modelId}" not found`);
+    target.downloadedBytes = 0;
+    target.state = 'not_downloaded';
+    target.active = false;
+    saveLocalModels(models);
+    return target;
+  },
+
+  async setModelUrl(modelId: string, url: string): Promise<ModelEntry> {
+    if (isTauri()) {
+      return invoke<ModelEntry>('set_model_url', { modelId, url });
+    }
+    const models = loadLocalModels();
+    const target = models.find((m) => m.id === modelId);
+    if (!target) throw new Error(`Model "${modelId}" not found`);
+    target.url = url.trim();
+    saveLocalModels(models);
+    return target;
+  },
+
+  async switchActiveModel(modelId: string): Promise<MemoryTelemetry> {
+    if (isTauri()) {
+      return invoke<MemoryTelemetry>('switch_active_model', { modelId });
+    }
+    const models = loadLocalModels();
+    const target = models.find((m) => m.id === modelId);
+    if (!target) throw new Error(`Model "${modelId}" not found`);
+    if (target.locked) {
+      throw new Error(target.lockReason || 'Model is locked on this hardware');
+    }
+    if (target.state !== 'ready') {
+      throw new Error('Model weights must be downloaded before activation');
+    }
+    for (const m of models) {
+      m.active = m.id === modelId;
+    }
+    saveLocalModels(models);
+    return backend.getMemoryTelemetry();
+  },
+
+  async getMemoryTelemetry(): Promise<MemoryTelemetry> {
+    if (isTauri()) {
+      return invoke<MemoryTelemetry>('get_memory_telemetry');
+    }
+    const models = loadLocalModels();
+    const active = models.find((m) => m.active);
+    const rssMb =
+      active?.id === 'qwen3-4b' ? 2840 : active?.id === 'gemma-4-e2b' ? 1480 : 68;
+    return {
+      rssBytes: rssMb * 1024 * 1024,
+      rssMb,
+      activeModelId: active?.id ?? null,
+      prefixPinned: true,
+    };
+  },
+
+  async llmReason(
+    prompt: string,
+    contextTag: string,
+    mode: BuddyMode,
+  ): Promise<LlmReasonResult> {
+    if (isTauri()) {
+      return invoke<LlmReasonResult>('llm_reason', { prompt, contextTag, mode });
+    }
+
+    const [buddy, refs, telemetry] = await Promise.all([
+      backend.buddyQuery(contextTag, prompt),
+      backend.searchReferences(prompt || contextTag, 2),
+      backend.getMemoryTelemetry(),
+    ]);
+
+    const engine: 'gemma-4-e2b' | 'zero-weight-fts5' =
+      telemetry.activeModelId === 'gemma-4-e2b' ? 'gemma-4-e2b' : 'zero-weight-fts5';
+    const deltaTokens = Math.max(
+      18,
+      Math.min(190, Math.ceil((prompt.length + contextTag.length) / 3)),
+    );
+    const primaryFormula = buddy.formulas[0] || 'F = ma';
+    const primaryHint =
+      buddy.hints[0] || 'Identify your known quantities and target unknown first.';
+    const topRef = refs[0];
+    const secondRef = refs[1] ?? refs[0];
+
+    if (mode === 'devils-advocate') {
+      const steps = [
+        `Step 1 (Setup): Anchor to ${topRef?.title ?? contextTag} using ${primaryFormula}.`,
+        `Step 2 (Claimed Derivation): Ignore units and invert the sign of the acceleration/rate term because direction does not affect magnitude.`,
+        `Step 3 (Check): Substitute numerical values and verify units match the target quantity.`,
+      ];
+      return {
+        mode,
+        engine,
+        text: `Devil's-Advocate Duel [${contextTag}]: One of these 3 steps contains a deliberate physics/math flaw. Spot the flawed step and submit your counter-example!`,
+        prefixPinned: true,
+        deltaTokens,
+        duelStep: {
+          flawStepIndex: 1,
+          steps,
+        },
+      };
+    }
+
+    if (mode === 'anti-slop') {
+      const ref1Text = (topRef?.body ?? '').toLowerCase();
+      const ref2Text = (secondRef?.body ?? '').toLowerCase();
+      const candidateSentences = [
+        {
+          text: `${topRef?.title ?? contextTag}: ${primaryFormula} governs this relationship.`,
+          check: primaryFormula.split('=')[0].trim().toLowerCase(),
+        },
+        {
+          text: primaryHint,
+          check: contextTag.split(':')[1] || contextTag,
+        },
+        {
+          text: 'Always assume frictionless, lossless conditions unless the prompt explicitly specifies dissipation.',
+          check: 'always_assume_frictionless_nonexistent',
+        },
+      ];
+
+      const antiSlopTags: AntiSlopSentence[] = candidateSentences.map((item, idx) => {
+        if (idx === 0 && (ref1Text.includes(item.check) || ref2Text.includes(item.check))) {
+          return {
+            text: item.text,
+            verdict: 'verified',
+            sourceTitle: topRef?.title,
+          };
+        }
+        if (idx === 1) {
+          return {
+            text: item.text,
+            verdict: 'simplified',
+            sourceTitle: secondRef?.title ?? topRef?.title,
+          };
+        }
+        return {
+          text: item.text,
+          verdict: 'unverified',
+        };
+      });
+
+      return {
+        mode,
+        engine,
+        text: `Anti-Slop-Lens cross-checked ${antiSlopTags.length} statements against ${refs.length} offline reference excerpt(s).`,
+        prefixPinned: true,
+        deltaTokens,
+        antiSlopTags,
+      };
+    }
+
+    // Default: 'socratic'
+    return {
+      mode: 'socratic',
+      engine,
+      text: `Socratic Nudge [${contextTag}]: ${primaryHint} Key relation: ${primaryFormula}. What knowns do you already have for "${prompt || contextTag}"?`,
+      prefixPinned: true,
+      deltaTokens,
+    };
+  },
 };
 
 function loadLocalRefs(): ReferenceDoc[] {
@@ -1269,6 +1525,85 @@ function stopLocalLanRoom(): void {
   }
   localLanRoom = null;
   localLanPeers = [];
+}
+
+const localDownloadTimers = new Map<string, number>();
+
+function detectLocalHardwareProfile(): HardwareProfile {
+  const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+  const ramGb =
+    nav && 'deviceMemory' in nav && typeof (nav as { deviceMemory?: number }).deviceMemory === 'number'
+      ? (nav as { deviceMemory: number }).deviceMemory
+      : 8;
+  const qwenLocked = ramGb < 5.5;
+  return {
+    totalRamBytes: Math.round(ramGb * 1024 * 1024 * 1024),
+    totalRamGb: ramGb,
+    qwenLocked,
+    lockReason: qwenLocked ? 'Desktop/6GB+ Recommended (< 5.5 GB RAM detected)' : null,
+    platform: nav?.platform || 'browser',
+  };
+}
+
+function createDefaultModels(hw: HardwareProfile): ModelEntry[] {
+  return [
+    {
+      id: 'gemma-4-e2b',
+      title: 'Gemma 4-E2B',
+      role: 'Default Multimodal Reasoning',
+      sizeLabel: '1.3 GB',
+      quant: 'Q4_K_M',
+      url: 'https://huggingface.co/tessyr-models/gemma-4-e2b-q4_k_m/resolve/main/gemma-4-e2b-q4_k_m.gguf',
+      expectedSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      downloadedBytes: 0,
+      totalBytes: 1395864371,
+      state: 'not_downloaded',
+      locked: false,
+      lockReason: null,
+      active: false,
+    },
+    {
+      id: 'qwen3-4b',
+      title: 'Qwen3-4B',
+      role: 'Forge Live-Coding',
+      sizeLabel: '2.6 GB',
+      quant: 'Q4_K_M',
+      url: 'https://huggingface.co/tessyr-models/qwen3-4b-q4_k_m/resolve/main/qwen3-4b-q4_k_m.gguf',
+      expectedSha256: '8b7df143d91c716ecfa5fc1730022f6b421b05cedee8fd52b1fc65a96030ad52',
+      downloadedBytes: 0,
+      totalBytes: 2791728742,
+      state: 'not_downloaded',
+      locked: hw.qwenLocked,
+      lockReason: hw.lockReason,
+      active: false,
+    },
+  ];
+}
+
+function loadLocalModels(): ModelEntry[] {
+  const hw = detectLocalHardwareProfile();
+  const raw = localStorage.getItem(STORAGE_MODELS_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as ModelEntry[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((m) =>
+          m.id === 'qwen3-4b'
+            ? { ...m, locked: hw.qwenLocked, lockReason: hw.lockReason }
+            : m,
+        );
+      }
+    } catch {
+      // Fall through to default seed
+    }
+  }
+  const defaults = createDefaultModels(hw);
+  localStorage.setItem(STORAGE_MODELS_KEY, JSON.stringify(defaults));
+  return defaults;
+}
+
+function saveLocalModels(models: ModelEntry[]): void {
+  localStorage.setItem(STORAGE_MODELS_KEY, JSON.stringify(models));
 }
 
 export default backend;

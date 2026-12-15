@@ -158,4 +158,62 @@ export interface GhostTraceRecord {
   createdAt: number;
 }
 
+export type BuddyMode = 'socratic' | 'devils-advocate' | 'anti-slop';
+
+export interface HardwareProfile {
+  totalRamBytes: number;
+  totalRamGb: number;
+  qwenLocked: boolean;
+  lockReason: string | null;
+  platform: string;
+}
+
+export interface ModelEntry {
+  id: string;
+  title: string;
+  role: string;
+  sizeLabel: string;
+  quant: string;
+  url: string;
+  expectedSha256: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  state:
+    | 'not_downloaded'
+    | 'downloading'
+    | 'paused'
+    | 'verifying'
+    | 'ready'
+    | 'error';
+  locked: boolean;
+  lockReason: string | null;
+  active: boolean;
+}
+
+export interface MemoryTelemetry {
+  rssBytes: number;
+  rssMb: number;
+  activeModelId: string | null;
+  prefixPinned: boolean;
+}
+
+export interface AntiSlopSentence {
+  text: string;
+  verdict: 'verified' | 'simplified' | 'unverified';
+  sourceTitle?: string;
+}
+
+export interface LlmReasonResult {
+  mode: BuddyMode;
+  engine: 'gemma-4-e2b' | 'zero-weight-fts5';
+  text: string;
+  prefixPinned: boolean;
+  deltaTokens: number;
+  antiSlopTags?: AntiSlopSentence[];
+  duelStep?: {
+    flawStepIndex: number;
+    steps: string[];
+  };
+}
+
 export type WatchdogStatus = 'starting' | 'alive' | 'halted' | 'stopped';

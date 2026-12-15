@@ -270,7 +270,15 @@ class TessyrApp {
     this.forgePanelEl = this.root.querySelector('[data-panel="forge"]') as HTMLElement;
     this.vaultPanelEl = this.root.querySelector('[data-panel="vault"]') as HTMLElement;
 
-    this.buddyDrawer = new BuddyDrawer(this.root);
+    this.buddyDrawer = new BuddyDrawer(this.root, {
+      onNavigateToModels: () => {
+        this.switchTab('vault');
+        requestAnimationFrame(() => {
+          const mm = this.vaultPanelEl.querySelector('[data-model-manager-host]');
+          mm?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      },
+    });
     this.vaultView = new VaultView(this.vaultPanelEl);
 
     this.hexMap = new HexMap({
