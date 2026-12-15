@@ -1,4 +1,5 @@
 node_modules/
+cloud/worker/node_modules/
 dist/
 src-tauri/target/
 *.db

@@ -4,9 +4,12 @@ import type {
   BuddyMode,
   BuddyResponse,
   BuddySnippet,
+  CachedHubCartridge,
   CartridgeManifest,
   GhostTraceRecord,
   HardwareProfile,
+  HubIndex,
+  HubIndexEntry,
   IntegrityReport,
   LanPeer,
   LanRoomInfo,
@@ -15,6 +18,7 @@ import type {
   MemoryTelemetry,
   MerkleReceiptRow,
   ModelEntry,
+  PkceAuthRequest,
   ReceiptSummary,
   ReferenceDoc,
   SyllabusNode,
@@ -30,6 +34,10 @@ const STORAGE_VAULT_META_KEY = 'tessyr_vault_meta_v1';
 const STORAGE_GHOST_TRACES_KEY = 'tessyr_ghost_traces_v1';
 const STORAGE_REFS_KEY = 'tessyr_refs_v1';
 const STORAGE_MODELS_KEY = 'tessyr_models_v1';
+const STORAGE_HUB_INDEX_KEY = 'tessyr_hub_index_v1';
+const STORAGE_HUB_CACHE_KEY = 'tessyr_hub_cache_v1';
+const DEFAULT_HUB_REGISTRY_URL =
+  'https://raw.githubusercontent.com/tessyr-os/hub-registry/main/index.min.json';
 
 const KV_QUOTA_BYTES = 256 * 1024;
 const SYLLABUS_TITLE = 'Physics & Math Foundations';
@@ -1455,6 +1463,220 @@ export const backend = {
       return [];
     }
   },
+
+  async fetchHubIndex(registryUrl = DEFAULT_HUB_REGISTRY_URL): Promise<HubIndex> {
+    if (typeof navigator !== 'undefined' && navigator.onLine && registryUrl) {
+      try {
+        const ctrl = new AbortController();
+        const timer = window.setTimeout(() => ctrl.abort(), 2500);
+        const resp = await fetch(registryUrl, { signal: ctrl.signal });
+        window.clearTimeout(timer);
+        if (resp.ok) {
+          const parsed = (await resp.json()) as Partial<HubIndex>;
+          if (Array.isArray(parsed.cartridges)) {
+            const index: HubIndex = {
+              generatedAt: parsed.generatedAt ?? new Date().toISOString(),
+              registryUrl,
+              cartridges: parsed.cartridges,
+            };
+            localStorage.setItem(STORAGE_HUB_INDEX_KEY, JSON.stringify(index));
+            return index;
+          }
+        }
+      } catch {
+        // Fall through to cached / offline seed index
+      }
+    }
+
+    const cachedRaw = localStorage.getItem(STORAGE_HUB_INDEX_KEY);
+    if (cachedRaw) {
+      try {
+        const parsed = JSON.parse(cachedRaw) as HubIndex;
+        if (Array.isArray(parsed.cartridges) && parsed.cartridges.length > 0) {
+          return parsed;
+        }
+      } catch {
+        // Fall through to built-in seed
+      }
+    }
+
+    const seedIndex = await buildOfflineHubIndexSeed(registryUrl);
+    localStorage.setItem(STORAGE_HUB_INDEX_KEY, JSON.stringify(seedIndex));
+    return seedIndex;
+  },
+
+  async downloadAndVerifyCartridge(
+    entry: HubIndexEntry,
+    rawHtmlOverride?: string,
+  ): Promise<CachedHubCartridge> {
+    const peers = await backend.lanGetPeers();
+    const hasLanPeer = peers.length > 1;
+    let source: CachedHubCartridge['source'] = hasLanPeer ? 'lan-peer' : 'cdn';
+
+    let entryHtml = rawHtmlOverride;
+    if (entryHtml === undefined) {
+      if (entry.downloadUrl.startsWith('tessyr://') && BUILTIN_HUB_HTML[entry.id]) {
+        entryHtml = BUILTIN_HUB_HTML[entry.id];
+        source = hasLanPeer ? 'lan-peer' : 'local';
+      } else {
+        try {
+          const resp = await fetch(entry.downloadUrl);
+          if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}`);
+          }
+          entryHtml = await resp.text();
+        } catch {
+          if (BUILTIN_HUB_HTML[entry.id]) {
+            entryHtml = BUILTIN_HUB_HTML[entry.id];
+            source = hasLanPeer ? 'lan-peer' : 'local';
+          } else {
+            throw new Error(`ERR_OFFLINE_DOWNLOAD_FAILED: ${entry.downloadUrl}`);
+          }
+        }
+      }
+    }
+
+    const actualSha256 = await sha256Hex(entryHtml);
+    if (actualSha256.toLowerCase() !== entry.sha256.toLowerCase()) {
+      throw new Error(
+        `ERR_SHA256_MISMATCH: expected ${entry.sha256.slice(0, 12)}..., got ${actualSha256.slice(0, 12)}...`,
+      );
+    }
+
+    const manifest: CartridgeManifest = {
+      id: entry.id,
+      version: entry.version,
+      title: entry.title,
+      hub: entry.hub,
+      subMode: entry.subMode,
+      topicTag: entry.topicTag,
+      permissions: entry.permissions,
+      maxBundleBytes: entry.maxBundleBytes,
+      antiCheat: entry.antiCheat,
+      entryHtml,
+    };
+
+    const cached: CachedHubCartridge = {
+      manifest,
+      sha256: actualSha256,
+      source,
+      cachedAt: Math.floor(Date.now() / 1000),
+    };
+
+    const list = (await backend.listCachedHubCartridges()).filter(
+      (c) => c.manifest.id !== entry.id,
+    );
+    list.unshift(cached);
+    localStorage.setItem(STORAGE_HUB_CACHE_KEY, JSON.stringify(list));
+    await backend.saveUserCartridge(manifest);
+    return cached;
+  },
+
+  async listCachedHubCartridges(): Promise<CachedHubCartridge[]> {
+    const raw = localStorage.getItem(STORAGE_HUB_CACHE_KEY);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as CachedHubCartridge[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async vaultBounceStartPkce(
+    clientId: string,
+    redirectUri: string,
+  ): Promise<PkceAuthRequest> {
+    if (isTauri()) {
+      return invoke<PkceAuthRequest>('vault_bounce_start_pkce', {
+        clientId,
+        redirectUri,
+      });
+    }
+    const scope = 'https://www.googleapis.com/auth/drive.appdata';
+    const verifierBytes = crypto.getRandomValues(new Uint8Array(32));
+    const codeVerifier = toBase64Url(verifierBytes);
+    const state = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(codeVerifier),
+    );
+    const codeChallenge = toBase64Url(new Uint8Array(digest));
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope,
+      state,
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
+      access_type: 'offline',
+    });
+    return {
+      authUrl: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+      codeVerifier,
+      state,
+      scope,
+    };
+  },
+
+  async vaultBounceExportEncrypted(passphrase: string): Promise<string> {
+    if (isTauri()) {
+      return invoke<string>('vault_bounce_export_encrypted', { passphrase });
+    }
+    if (!passphrase || passphrase.length < 4) {
+      throw new Error('Passphrase must be at least 4 characters');
+    }
+    const [syllabus, vault] = await Promise.all([
+      backend.getSyllabusState(),
+      backend.getVaultState(),
+    ]);
+    const payloadBytes = new TextEncoder().encode(
+      JSON.stringify({
+        syllabusTitle: syllabus.syllabusTitle,
+        nodes: syllabus.nodes,
+        vault,
+        exportedAt: Date.now(),
+      }),
+    );
+
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const nonce = crypto.getRandomValues(new Uint8Array(12));
+    const keyMaterial = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(passphrase),
+      'PBKDF2',
+      false,
+      ['deriveKey'],
+    );
+    const aesKey = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+      keyMaterial,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt'],
+    );
+    const cipherBuf = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: nonce },
+      aesKey,
+      payloadBytes,
+    );
+    const magic = new TextEncoder().encode('TESSYR1');
+    const cipherBytes = new Uint8Array(cipherBuf);
+    const combined = new Uint8Array(
+      magic.length + salt.length + nonce.length + cipherBytes.length,
+    );
+    combined.set(magic, 0);
+    combined.set(salt, magic.length);
+    combined.set(nonce, magic.length + salt.length);
+    combined.set(cipherBytes, magic.length + salt.length + nonce.length);
+
+    let bin = '';
+    for (let i = 0; i < combined.length; i++) {
+      bin += String.fromCharCode(combined[i]);
+    }
+    return btoa(bin);
+  },
 };
 
 function loadLocalRefs(): ReferenceDoc[] {
@@ -1648,6 +1870,131 @@ function loadLocalModels(): ModelEntry[] {
 
 function saveLocalModels(models: ModelEntry[]): void {
   localStorage.setItem(STORAGE_MODELS_KEY, JSON.stringify(models));
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+const BUILTIN_HUB_HTML: Record<string, string> = {
+  'devteam.drill-kinematics': `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kinematics Rapid Drill</title>
+  <style>
+    body { margin:0; padding:16px; background:#020617; color:#f8fafc; font-family:system-ui,sans-serif; }
+    .card { max-width:520px; margin:0 auto; background:#0f172a; border:1px solid #1e293b; border-radius:12px; padding:16px; }
+    h1 { margin:0 0 8px; font-size:1.1rem; color:#38bdf8; }
+    p { color:#94a3b8; font-size:0.9rem; }
+    input, button { width:100%; padding:10px 12px; border-radius:8px; border:1px solid #1e293b; background:#020617; color:#f8fafc; margin-top:8px; font-size:0.95rem; }
+    button { background:#38bdf8; color:#020617; font-weight:700; cursor:pointer; border:none; }
+    #out { margin-top:10px; font-size:0.85rem; color:#10b981; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Kinematics Rapid Drill</h1>
+    <p>A car accelerates from u = 4 m/s at a = 3 m/s^2 for t = 5s. Find final velocity v (m/s).</p>
+    <input id="ans" type="number" placeholder="Enter v in m/s" />
+    <button id="submit">Check &amp; Submit Mastery</button>
+    <div id="out"></div>
+  </div>
+  <script>
+    (function(){
+      var t0 = Date.now();
+      window.HubSDK.lifecycle.ready();
+      document.getElementById('submit').addEventListener('click', async function() {
+        var val = Number(document.getElementById('ans').value);
+        var out = document.getElementById('out');
+        if (val !== 19) {
+          out.style.color = '#ef4444';
+          out.textContent = 'Not quite! Hint: v = u + a*t = 4 + 3*5.';
+          return;
+        }
+        var res = await window.HubSDK.mastery.submitAttempt({
+          promptHash: 'drill_kin_' + Date.now(),
+          elapsedMs: Math.max(1200, Date.now() - t0),
+          difficulty: 1,
+          score: 1.0
+        });
+        out.style.color = '#10b981';
+        out.textContent = res.message;
+      });
+    })();
+  </script>
+</body>
+</html>`,
+  'devteam.pack-physics-101': `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Physics 101 Formula Pack</title>
+  <style>
+    body { margin:0; padding:16px; background:#020617; color:#f8fafc; font-family:system-ui,sans-serif; }
+    .card { max-width:520px; margin:0 auto; background:#0f172a; border:1px solid #1e293b; border-radius:12px; padding:16px; }
+    h1 { margin:0 0 8px; font-size:1.1rem; color:#f59e0b; }
+    li { margin:6px 0; color:#cbd5e1; font-family:ui-monospace,monospace; font-size:0.85rem; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Physics 101 Reference Pack</h1>
+    <ul>
+      <li>v = u + a*t</li>
+      <li>K = 0.5*m*v^2</li>
+      <li>V = I*R</li>
+      <li>n1*sin(theta1) = n2*sin(theta2)</li>
+    </ul>
+  </div>
+  <script>window.HubSDK.lifecycle.ready();</script>
+</body>
+</html>`,
+};
+
+async function buildOfflineHubIndexSeed(registryUrl: string): Promise<HubIndex> {
+  const html1 = BUILTIN_HUB_HTML['devteam.drill-kinematics'];
+  const html2 = BUILTIN_HUB_HTML['devteam.pack-physics-101'];
+  const [sha1, sha2] = await Promise.all([sha256Hex(html1), sha256Hex(html2)]);
+  return {
+    generatedAt: new Date().toISOString(),
+    registryUrl,
+    cartridges: [
+      {
+        id: 'devteam.drill-kinematics',
+        version: '1.0.0',
+        title: 'Kinematics Rapid Drill',
+        hub: 'DrillHub',
+        subMode: 'study-game',
+        topicTag: 'physics:kinematics',
+        permissions: ['lifecycle', 'mastery'],
+        maxBundleBytes: 51200,
+        antiCheat: { minSolveMs: 1000 },
+        sha256: sha1,
+        downloadUrl: 'tessyr://hub/devteam.drill-kinematics',
+        byteLength: utf8ByteLength(html1),
+      },
+      {
+        id: 'devteam.pack-physics-101',
+        version: '1.0.0',
+        title: 'Physics 101 Formula Pack',
+        hub: 'PackHub',
+        topicTag: 'physics:energy',
+        permissions: ['lifecycle'],
+        maxBundleBytes: 51200,
+        antiCheat: { minSolveMs: 500 },
+        sha256: sha2,
+        downloadUrl: 'tessyr://hub/devteam.pack-physics-101',
+        byteLength: utf8ByteLength(html2),
+      },
+    ],
+  };
 }
 
 export default backend;

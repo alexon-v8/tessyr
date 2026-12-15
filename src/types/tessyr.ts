@@ -249,4 +249,41 @@ export interface BugMuseumItem {
   workerVerified: boolean;
 }
 
+export interface HubIndexEntry {
+  id: string;
+  version: string;
+  title: string;
+  hub: HubType;
+  subMode?: 'study-game' | 'break-room';
+  topicTag: string;
+  permissions: string[];
+  maxBundleBytes: number;
+  antiCheat: {
+    minSolveMs: number;
+  };
+  sha256: string;
+  downloadUrl: string;
+  byteLength: number;
+}
+
+export interface HubIndex {
+  generatedAt: string;
+  registryUrl: string;
+  cartridges: HubIndexEntry[];
+}
+
+export interface CachedHubCartridge {
+  manifest: CartridgeManifest;
+  sha256: string;
+  source: 'lan-peer' | 'cdn' | 'local';
+  cachedAt: number;
+}
+
+export interface PkceAuthRequest {
+  authUrl: string;
+  codeVerifier: string;
+  state: string;
+  scope: string;
+}
+
 export type WatchdogStatus = 'starting' | 'alive' | 'halted' | 'stopped';

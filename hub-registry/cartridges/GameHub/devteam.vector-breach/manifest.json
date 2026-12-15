@@ -1,0 +1,14 @@
+{
+  "id": "devteam.vector-breach",
+  "version": "1.0.0",
+  "title": "Vector-Breach: Kinematics & Ricochet",
+  "hub": "GameHub",
+  "subMode": "study-game",
+  "topicTag": "physics:kinematics",
+  "permissions": ["lifecycle", "storage", "mastery", "telemetry"],
+  "maxBundleBytes": 51200,
+  "antiCheat": {
+    "minSolveMs": 1500
+  },
+  "entryHtml": "index.html"
+}

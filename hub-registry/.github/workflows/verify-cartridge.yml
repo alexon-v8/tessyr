@@ -1,0 +1,161 @@
+name: Verify & Index Hub Cartridges
+
+on:
+  pull_request:
+    paths:
+      - 'cartridges/**'
+      - 'scripts/lint-cart.mjs'
+  push:
+    branches:
+      - main
+    paths:
+      - 'cartridges/**'
+      - 'scripts/build-index.mjs'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  verify-cartridges:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Detect changed cartridge directories
+        id: changed
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+            FILES=$(git diff --name-only "$BASE_SHA" HEAD -- 'cartridges/**' || true)
+          else
+            FILES=$(find cartridges -mindepth 3 -maxdepth 3 -name 'manifest.json' 2>/dev/null || true)
+          fi
+
+          DIRS=$(echo "$FILES" | awk -F'/' 'NF >= 3 && $1 == "cartridges" { print $1"/"$2"/"$3 }' | sort -u | tr '\n' ' ')
+          echo "dirs=$DIRS" >> "$GITHUB_OUTPUT"
+          echo "Detected cartridge directories: ${DIRS:-<none>}"
+
+      - name: Lint changed cartridges
+        if: steps.changed.outputs.dirs != ''
+        run: |
+          for dir in ${{ steps.changed.outputs.dirs }}; do
+            if [ -d "$dir" ]; then
+              node scripts/lint-cart.mjs "$dir"
+            fi
+          done
+
+      - name: Run linter unit tests
+        run: node --test scripts/lint-cart.test.mjs
+
+      - name: Free-Tier LLM Cartridge Review (PR only)
+        if: github.event_name == 'pull_request' && steps.changed.outputs.dirs != ''
+        env:
+          FREE_TIER_LLM_API_KEY: ${{ secrets.FREE_TIER_LLM_API_KEY }}
+          FREE_TIER_LLM_ENDPOINT: ${{ vars.FREE_TIER_LLM_ENDPOINT || 'https://models.inference.ai.azure.com/chat/completions' }}
+          FREE_TIER_LLM_MODEL: ${{ vars.FREE_TIER_LLM_MODEL || 'gpt-4o-mini' }}
+          CHANGED_DIRS: ${{ steps.changed.outputs.dirs }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node - <<'EOF'
+          import fs from 'node:fs/promises';
+          import path from 'node:path';
+
+          const apiKey = process.env.FREE_TIER_LLM_API_KEY;
+          const endpoint = process.env.FREE_TIER_LLM_ENDPOINT;
+          const model = process.env.FREE_TIER_LLM_MODEL;
+          const dirs = (process.env.CHANGED_DIRS || '').trim().split(/\s+/).filter(Boolean);
+
+          if (!apiKey) {
+            console.log('FREE_TIER_LLM_API_KEY is not configured; skipping LLM cartridge review.');
+            process.exit(0);
+          }
+
+          const reports = [];
+          for (const dir of dirs) {
+            try {
+              const manifest = await fs.readFile(path.join(dir, 'manifest.json'), 'utf8');
+              const parsed = JSON.parse(manifest);
+              const entryFile = parsed.entryHtml && !parsed.entryHtml.startsWith('<') ? parsed.entryHtml : 'index.html';
+              const html = await fs.readFile(path.join(dir, entryFile), 'utf8');
+
+              const prompt = [
+                'Review this Tessyr Hub cartridge for:',
+                '1. Infinite loops or blocking main-thread hangs',
+                '2. Wrong educational/physics/math formulas',
+                '3. Non-study arcade spam (if subMode is study-game without real learning mechanics)',
+                'Respond with a concise structured markdown summary: Verdict (PASS/WARN/FAIL), Findings, and Recommendations.',
+                '',
+                'manifest.json:',
+                manifest.slice(0, 2000),
+                '',
+                'entryHtml (truncated to 12000 chars):',
+                html.slice(0, 12000),
+              ].join('\n');
+
+              const res = await fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${apiKey}`,
+                },
+                body: JSON.stringify({
+                  model,
+                  temperature: 0.1,
+                  max_tokens: 600,
+                  messages: [
+                    { role: 'system', content: 'You are a strict offline educational cartridge security and quality reviewer.' },
+                    { role: 'user', content: prompt },
+                  ],
+                }),
+              });
+
+              if (!res.ok) {
+                reports.push(`### \`${dir}\`\n> LLM review skipped (HTTP ${res.status}).`);
+                continue;
+              }
+              const data = await res.json();
+              const review = data?.choices?.[0]?.message?.content || 'No review content returned.';
+              reports.push(`### \`${dir}\`\n${review}`);
+            } catch (err) {
+              reports.push(`### \`${dir}\`\n> LLM review error: ${err.message}`);
+            }
+          }
+
+          if (reports.length > 0 && process.env.GITHUB_REPOSITORY && process.env.GITHUB_EVENT_PATH) {
+            const ev = JSON.parse(await fs.readFile(process.env.GITHUB_EVENT_PATH, 'utf8'));
+            const prNum = ev?.pull_request?.number;
+            if (prNum && process.env.GH_TOKEN) {
+              const body = `## Automated Hub Cartridge LLM Review\n\n${reports.join('\n\n---\n\n')}`;
+              await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/issues/${prNum}/comments`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${process.env.GH_TOKEN}`,
+                  'User-Agent': 'tessyr-hub-registry-ci',
+                },
+                body: JSON.stringify({ body }),
+              });
+            }
+          }
+          EOF
+
+      - name: Build minified registry index on push to main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          node scripts/build-index.mjs
+          if ! git diff --quiet index.min.json 2>/dev/null || [ -n "$(git status --porcelain index.min.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add index.min.json
+            git commit -m "chore(registry): rebuild index.min.json [skip ci]"
+            git push
+          fi

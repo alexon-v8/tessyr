@@ -4,6 +4,7 @@ pub mod llm;
 pub mod models;
 pub mod reader;
 pub mod receipts;
+pub mod vault_bounce;
 
 use db::DbState;
 use lan::LanState;
@@ -57,6 +58,10 @@ pub fn run() {
             llm::switch_active_model,
             llm::get_memory_telemetry,
             llm::llm_reason,
+            vault_bounce::vault_bounce_start_pkce,
+            vault_bounce::vault_bounce_export_encrypted,
+            vault_bounce::vault_bounce_upload_drive,
+            vault_bounce::vault_bounce_restore_drive,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
