@@ -4,6 +4,7 @@ import type {
   BuddyMode,
   BuddyResponse,
   BuddySnippet,
+  CartridgeManifest,
   GhostTraceRecord,
   HardwareProfile,
   IntegrityReport,
@@ -1410,6 +1411,49 @@ export const backend = {
       prefixPinned: true,
       deltaTokens,
     };
+  },
+
+  async listUserCartridges(): Promise<CartridgeManifest[]> {
+    const raw = await backend.kvGet('__tessyr_system', 'user_cartridges');
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as CartridgeManifest[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async saveUserCartridge(manifest: CartridgeManifest): Promise<void> {
+    const existing = await backend.listUserCartridges();
+    const filtered = existing.filter((c) => c.id !== manifest.id);
+    filtered.unshift(manifest);
+    await backend.kvSet(
+      '__tessyr_system',
+      'user_cartridges',
+      JSON.stringify(filtered),
+    );
+  },
+
+  async deleteUserCartridge(id: string): Promise<void> {
+    const existing = await backend.listUserCartridges();
+    const filtered = existing.filter((c) => c.id !== id);
+    await backend.kvSet(
+      '__tessyr_system',
+      'user_cartridges',
+      JSON.stringify(filtered),
+    );
+  },
+
+  async getErrorLedgerEntries(): Promise<Array<Record<string, unknown>>> {
+    const raw = await backend.kvGet('devteam.error-ledger', 'error_ledger_entries');
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as Array<Record<string, unknown>>;
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
   },
 };
 

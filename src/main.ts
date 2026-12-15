@@ -18,6 +18,7 @@ import type {
   SyllabusState,
 } from './types/tessyr';
 import { DeadDrop } from './views/DeadDrop';
+import { ForgeView } from './views/Forge';
 import { HexMap } from './views/HexMap';
 import { VaultView } from './views/VaultView';
 
@@ -163,6 +164,7 @@ class TessyrApp {
   private lanBroadcastMsg = 'Ready for Wave 1!';
   private lanStatusNote = '';
   private deadDrop: DeadDrop | null = null;
+  private userCartridges: CartridgeManifest[] = [];
 
   private hudTitleEl!: HTMLElement;
   private hudMasteryPctEl!: HTMLElement;
@@ -280,6 +282,13 @@ class TessyrApp {
       },
     });
     this.vaultView = new VaultView(this.vaultPanelEl);
+    new ForgeView({
+      container: this.forgePanelEl,
+      onSaved: () => {
+        void this.refreshState();
+      },
+      onToast: (msg) => this.showToast(msg),
+    });
 
     this.hexMap = new HexMap({
       container: mapPanel,
@@ -382,8 +391,12 @@ class TessyrApp {
   }
 
   private async refreshState(): Promise<void> {
-    const state = await backend.getSyllabusState();
+    const [state, userCarts] = await Promise.all([
+      backend.getSyllabusState(),
+      backend.listUserCartridges().catch(() => [] as CartridgeManifest[]),
+    ]);
     this.latestState = state;
+    this.userCartridges = userCarts;
 
     this.hudTitleEl.textContent = state.syllabusTitle;
     const pct = Math.round(state.masteryPercent);
@@ -401,7 +414,6 @@ class TessyrApp {
     }
 
     this.renderHubsTab();
-    this.renderForgeTab(state);
   }
 
   private renderHubsTab(): void {
@@ -444,10 +456,11 @@ class TessyrApp {
 
   private renderHubsCartridges(subTabHeader: string): void {
     const categories = ['ALL', 'GameHub', 'UtilHub', 'LabHub'];
+    const allCartridges = [...STARTER_CARTRIDGES, ...this.userCartridges];
     const filtered =
       this.activeHubFilter === 'ALL'
-        ? STARTER_CARTRIDGES
-        : STARTER_CARTRIDGES.filter((c) => c.hub === this.activeHubFilter);
+        ? allCartridges
+        : allCartridges.filter((c) => c.hub === this.activeHubFilter);
 
     const nodes = this.latestState?.nodes ?? [];
 
@@ -506,7 +519,9 @@ class TessyrApp {
       .forEach((btn) => {
         btn.addEventListener('click', () => {
           const cid = (btn as HTMLElement).dataset.launchCartridge ?? '';
-          const manifest = getCartridgeForNode(cid);
+          const manifest =
+            getCartridgeForNode(cid) ??
+            this.userCartridges.find((u) => u.id === cid);
           if (!manifest) return;
           const matchingNode =
             nodes.find((n) => n.cartridgeId === cid) ??
@@ -523,7 +538,9 @@ class TessyrApp {
       .forEach((btn) => {
         btn.addEventListener('click', () => {
           const cid = (btn as HTMLElement).dataset.exportCartridge ?? '';
-          const manifest = getCartridgeForNode(cid);
+          const manifest =
+            getCartridgeForNode(cid) ??
+            this.userCartridges.find((u) => u.id === cid);
           if (!manifest) return;
           const { filename, html, byteLength } = exportCartridgeHtml(manifest);
           const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
@@ -766,33 +783,6 @@ class TessyrApp {
       },
       onToast: (msg) => this.showToast(msg),
     });
-  }
-
-  private renderForgeTab(state: SyllabusState): void {
-    const cleared = state.nodes.filter((n) => n.state === 'cleared').length;
-    const frontier = state.nodes.filter((n) => n.state === 'frontier').length;
-    const fogged = state.nodes.filter((n) => n.state === 'fogged').length;
-
-    this.forgePanelEl.innerHTML = `
-      <div class="subview-scroll">
-        <div class="subview-header">
-          <h2 class="subview-title">Cartridge Forge</h2>
-          <p class="subview-subtitle">Manifest v1.0 validator, 50 KB starter bundle budget &amp; standalone .cart.html exporter.</p>
-        </div>
-        <div class="subview-grid">
-          <div class="stat-card">
-            <span class="stat-card-label">Bundled Starters</span>
-            <span class="stat-card-value" style="color: var(--accent-amber);">${STARTER_CARTRIDGES.length}</span>
-            <span class="stat-card-note">SDK Self-Test, Vector-Breach, Formula-Web, Error-Ledger, Circuit-Zero</span>
-          </div>
-          <div class="stat-card">
-            <span class="stat-card-label">Frontier Nodes</span>
-            <span class="stat-card-value">${frontier}</span>
-            <span class="stat-card-note">${cleared} cleared · ${fogged} fogged in current syllabus</span>
-          </div>
-        </div>
-      </div>
-    `;
   }
 
   private showToast(message: string): void {

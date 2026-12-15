@@ -216,4 +216,37 @@ export interface LlmReasonResult {
   };
 }
 
+export interface LintDiagnostic {
+  rule: string;
+  severity: 'error' | 'warn';
+  message: string;
+  line?: number;
+}
+
+export interface LintReport {
+  passed: boolean;
+  durationMs: number;
+  byteLength: number;
+  staticPassed: boolean;
+  dynamicPassed: boolean;
+  readyFired: boolean;
+  errorCount: number;
+  responsiveFit: boolean;
+  diagnostics: LintDiagnostic[];
+}
+
+export interface BugMuseumItem {
+  id: string;
+  category: 'Sign Flip' | 'Concept Gap' | 'Misread' | 'Time Crunch';
+  topicTag: string;
+  sourceNote: string;
+  question: string;
+  expectedAnswer: string;
+  hint: string;
+  intervalDays: 1 | 3 | 7;
+  dueAt: number;
+  status: 'due' | 'mastered';
+  workerVerified: boolean;
+}
+
 export type WatchdogStatus = 'starting' | 'alive' | 'halted' | 'stopped';
