@@ -1,13 +1,30 @@
 <div align="center">
-  <img src="./tessyr_logo.svg" alt="Tessyr Logo" width="120" height="120" />
+  <p><img width="512" height="512" alt="gemini-svg" src="https://github.com/user-attachments/assets/d5879426-65e1-4434-8ce2-30f921090c74" />
   <h1>Tessyr</h1>
   <p><strong>An offline-first, sandboxed study OS and cartridge ecosystem for students—built for autonomy, mastery, and verifiable trust.</strong></p>
 
+  
+<p>
+    <a href="#getting-started-local-development">
+      <img src="https://img.shields.io/badge/Platform-Android%20.apk%20%7C%20Windows%20.exe-0F172A?style=for-the-badge&logo=tauri&logoColor=38BDF8" alt="Platform: Android .apk and Windows .exe" />
+    </a>
+    <a href="#2-local-multimodal-ai-baton-pass-runtime--buddy">
+      <img src="https://img.shields.io/badge/Architecture-Offline--First%20%7C%20Local%20AI-0F172A?style=for-the-badge&logo=sqlite&logoColor=F59E0B" alt="Architecture: Offline-First and Local AI" />
+    </a>
+    <a href="#the-hub-ecosystem--cartridge-forge">
+      <img src="https://img.shields.io/badge/Runtime-HubSDK%20v1.0%20Sandbox-0F172A?style=for-the-badge&logo=javascript&logoColor=38BDF8" alt="Runtime: HubSDK v1.0 Sandbox" />
+    </a>
+    <a href="#zero-dollar-cloud-strategy-four-bucket-split">
+      <img src="https://img.shields.io/badge/Cloud%20Cost-%240%20Zero--Infra%20Split-0F172A?style=for-the-badge&logo=github&logoColor=F8FAFC" alt="Cloud Cost: \$0 Zero-Infra Split" />
+    </a>
+  </p>
+
   <p>
-    <img src="[https://img.shields.io/badge/Platform-Android%20(.apk)%20%7C%20Windows%20(.exe)-0F172A?style=flat-square&logo=tauri&logoColor=38BDF8](https://img.shields.io/badge/Platform-Android%20(.apk)%20%7C%20Windows%20(.exe)-0F172A?style=flat-square&logo=tauri&logoColor=38BDF8)" alt="Platforms" />
-    <img src="[https://img.shields.io/badge/Architecture-Offline--First%20%7C%20Local%20AI-0F172A?style=flat-square&logo=sqlite&logoColor=F59E0B](https://img.shields.io/badge/Architecture-Offline--First%20%7C%20Local%20AI-0F172A?style=flat-square&logo=sqlite&logoColor=F59E0B)" alt="Offline-First" />
-    <img src="[https://img.shields.io/badge/Runtime-HubSDK%20v1.0%20Sandbox-0F172A?style=flat-square&logo=javascript&logoColor=38BDF8](https://img.shields.io/badge/Runtime-HubSDK%20v1.0%20Sandbox-0F172A?style=flat-square&logo=javascript&logoColor=38BDF8)" alt="HubSDK" />
-    <img src="[https://img.shields.io/badge/Cloud%20Cost-%240%20Zero--Infra%20Split-0F172A?style=flat-square&logo=github&logoColor=F8FAFC](https://img.shields.io/badge/Cloud%20Cost-%240%20Zero--Infra%20Split-0F172A?style=flat-square&logo=github&logoColor=F8FAFC)" alt="Zero-Cost Cloud" />
+    <a href="#core-mechanics--features">Core Mechanics</a> •
+    <a href="#the-hub-ecosystem--cartridge-forge">Hubs &amp; Forge</a> •
+    <a href="#system-architecture">Architecture</a> •
+    <a href="#getting-started-local-development">Local Build</a> •
+    <a href="#build-roadmap">Roadmap</a>
   </p>
 </div>
 
@@ -121,7 +138,7 @@ tessyr/
 ├── cartridges/                 # Pre-bundled Starter Cartridges (<= 50 KB each)
 ├── cloud/                      # Turso SQL schema & stateless edge API worker
 ├── hub-registry/               # GitHub Actions PR verifier & index generator
-├── tessyr_logo.svg             # Minimalist 3-layer vector emblem (512x512)
+├── tessyr_logo.png             # App emblem (512x512 RGBA)
 └── TESSYR_ANTIGRAVITY_PLAN.md  # 7-phase roadmap & copy-ready Antigravity prompts
 ```
 
@@ -138,7 +155,7 @@ tessyr/
 ### 1. Clone & Install
 
 ```bash
-git clone https://github.com/<your-org>/tessyr.git
+git clone [https://github.com/](https://github.com/)<your-org>/tessyr.git
 cd tessyr
 npm install
 ```
@@ -171,7 +188,7 @@ Development follows a vertical-slice phased roadmap documented in [`TESSYR_ANTIG
 - [x] **Phase 1:** Tauri v2 shell, SQLite + FTS5 core, `HubSDK` v1.0 CSP sandbox, 2.5s watchdog, and `Fog-of-War` hex map.
 - [x] **Phase 2:** `Receipt-Vault` Merkle chain, Zero-Weight `Buddy`, `DNA-Avatar`, and 4 starter cartridges (`Vector-Breach`, `Formula-Web`, `Error-Ledger`, `Circuit-Zero`).
 - [x] **Phase 3:** Native Reference Reader, `Dead-Drop` focus lock, `LAN-Arena` local WebSocket server, `Ghost-Run`, and `.cart.html` exporter.
-- [ ] **Phase 4:** Lazy Model Manager, `Baton-Pass Runtime` (`Gemma 4-E2B` + `Qwen3-4B`), live `Buddy`, `Devil's-Advocate`, `Feynman-Mic`, `Living-Text`, and `Anti-Slop-Lens`.
+- [x] **Phase 4:** Lazy Model Manager, `Baton-Pass Runtime` (`Gemma 4-E2B` + `Qwen3-4B`), live `Buddy`, `Devil's-Advocate`, `Feynman-Mic`, `Living-Text`, and `Anti-Slop-Lens`.
 - [ ] **Phase 5:** Mobile `Cartridge-Forge`, 5-Second Sandbox Linter, and `Bug-Museum` procedural mutator.
 - [ ] **Phase 6:** Zero-dollar cloud (`Turso`, Google Drive `Vault-Bounce`, GitHub Org PR CI + jsDelivr) and in-app Hub browser.
 - [ ] **Phase 7:** Remaining starter cartridges (`Logic-Siege`, `Stoich-Core`, `Chrono-Glitch`, `Omni-Pulse`, `Optics-Bench`), `PipeHub`, 4 GB RAM torture test, and signed releases.
