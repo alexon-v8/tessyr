@@ -4,10 +4,10 @@
   <p><strong>An offline-first, sandboxed study OS and cartridge ecosystem for students—built for autonomy, mastery, and verifiable trust.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/Platform-Android%20(.apk)%20%7C%20Windows%20(.exe)-0F172A?style=flat-square&logo=tauri&logoColor=38BDF8" alt="Platforms" />
-    <img src="https://img.shields.io/badge/Architecture-Offline--First%20%7C%20Local%20AI-0F172A?style=flat-square&logo=sqlite&logoColor=F59E0B" alt="Offline-First" />
-    <img src="https://img.shields.io/badge/Runtime-HubSDK%20v1.0%20Sandbox-0F172A?style=flat-square&logo=javascript&logoColor=38BDF8" alt="HubSDK" />
-    <img src="https://img.shields.io/badge/Cloud%20Cost-%240%20Zero--Infra%20Split-0F172A?style=flat-square&logo=github&logoColor=F8FAFC" alt="Zero-Cost Cloud" />
+    <img src="[https://img.shields.io/badge/Platform-Android%20(.apk)%20%7C%20Windows%20(.exe)-0F172A?style=flat-square&logo=tauri&logoColor=38BDF8](https://img.shields.io/badge/Platform-Android%20(.apk)%20%7C%20Windows%20(.exe)-0F172A?style=flat-square&logo=tauri&logoColor=38BDF8)" alt="Platforms" />
+    <img src="[https://img.shields.io/badge/Architecture-Offline--First%20%7C%20Local%20AI-0F172A?style=flat-square&logo=sqlite&logoColor=F59E0B](https://img.shields.io/badge/Architecture-Offline--First%20%7C%20Local%20AI-0F172A?style=flat-square&logo=sqlite&logoColor=F59E0B)" alt="Offline-First" />
+    <img src="[https://img.shields.io/badge/Runtime-HubSDK%20v1.0%20Sandbox-0F172A?style=flat-square&logo=javascript&logoColor=38BDF8](https://img.shields.io/badge/Runtime-HubSDK%20v1.0%20Sandbox-0F172A?style=flat-square&logo=javascript&logoColor=38BDF8)" alt="HubSDK" />
+    <img src="[https://img.shields.io/badge/Cloud%20Cost-%240%20Zero--Infra%20Split-0F172A?style=flat-square&logo=github&logoColor=F8FAFC](https://img.shields.io/badge/Cloud%20Cost-%240%20Zero--Infra%20Split-0F172A?style=flat-square&logo=github&logoColor=F8FAFC)" alt="Zero-Cost Cloud" />
   </p>
 </div>
 
@@ -90,3 +90,94 @@ Every tool, game, or lab in Tessyr is a self-contained **`.cart` bundle** (`<= 1
 │  DNA-Avatars & 128B │ │ Encrypted Personal  │ │ Code Audit, jsDelivr │
 │  Merkle Roots       │ │ SQLite Vault Backup │ │ CDN & Anchor Packs   │
 └─────────────────────┘ └─────────────────────┘ └──────────────────────┘
+```
+
+### Zero-Dollar Cloud Strategy (`Four-Bucket-Split`)
+1. **Turso (libSQL):** Stores only public handles, 160-char bios, 24-byte `DNA-Avatar` strings, bounties, and 128-byte `Merkle-Receipt-Sync` state roots (`~500 bytes/user`).
+2. **Google Drive `appDataFolder` (`Vault-Bounce`):** Stores AES-256-GCM encrypted personal SQLite backups inside the student's own Drive quota (`0 bytes` on developer servers).
+3. **GitHub Org + Actions + jsDelivr:** Community `.cart` submissions open Pull Requests audited automatically by headless Sandbox Linter + AI code review before merging to `main` and serving globally over CDN.
+4. **Hugging Face Hub + `Bit-Swarm-Packs`:** Hosts quantized model weights and compressed offline Anchor Packs, with local `LAN-Arena` peer-to-peer SHA-256 sharing so one classroom download serves the entire room offline.
+
+---
+
+## Repository Structure
+
+```text
+tessyr/
+├── src/                        # Frontend UI & Cartridge Runtime
+│   ├── components/             # BuddyDrawer, GhostBar, HUD, Navigation
+│   ├── runtime/                # CartridgeRunner, HubSDK shim, Sandbox Linter, .cart.html Exporter
+│   ├── utils/                  # DNA-Avatar SVG generator, FSRS scheduler
+│   └── views/                  # FogOfWarMap, HubsBrowser, CartridgeForge, DeadDrop, ReceiptVault
+├── src-tauri/                  # Rust Backend & Native Mobile/Desktop Bridges
+│   └── src/
+│       ├── db.rs               # SQLite + FTS5 schema & migrations
+│       ├── receipts.rs         # Append-only SHA-256 Merkle chain verifier
+│       ├── llm.rs              # Single-slot Baton-Pass inference manager
+│       ├── models.rs           # Device RAM probe & resumable Hugging Face downloader
+│       ├── reader.rs           # Native CORS-free reference fetcher & FTS5 indexer
+│       ├── lan.rs              # Local LAN-Arena WebSocket + HTTP QR room server
+│       └── vault_bounce.rs     # OAuth2 PKCE + AES-256-GCM Google Drive backup
+├── cartridges/                 # Pre-bundled Starter Cartridges (<= 50 KB each)
+├── cloud/                      # Turso SQL schema & stateless edge API worker
+├── hub-registry/               # GitHub Actions PR verifier & index generator
+├── tessyr_logo.svg             # Minimalist 3-layer vector emblem (512x512)
+└── TESSYR_ANTIGRAVITY_PLAN.md  # 7-phase roadmap & copy-ready Antigravity prompts
+```
+
+---
+
+## Getting Started (Local Development)
+
+### Prerequisites
+
+- **Rust** (`rustup` stable toolchain) and **Node.js** (`v20+`)
+- **Windows:** Microsoft Edge WebView2 (pre-installed on Windows 10/11)
+- **Android (`.apk` builds):** Android Studio / SDK + NDK with the `arm64-v8a` target (`rustup target add aarch64-linux-android`)
+
+### 1. Clone & Install
+
+```bash
+git clone https://github.com/<your-org>/tessyr.git
+cd tessyr
+npm install
+```
+
+### 2. Run in Desktop Dev Mode
+
+```bash
+cargo tauri dev
+```
+
+### 3. Build Windows Installer (`.exe` / `.msi`)
+
+```bash
+cargo tauri build
+```
+
+### 4. Build Android APK (`arm64-v8a`)
+
+```bash
+cargo tauri android init
+cargo tauri android build --apk
+```
+
+---
+
+## Build Roadmap
+
+Development follows a vertical-slice phased roadmap documented in [`TESSYR_ANTIGRAVITY_PLAN.md`](./TESSYR_ANTIGRAVITY_PLAN.md):
+
+- [x] **Phase 1:** Tauri v2 shell, SQLite + FTS5 core, `HubSDK` v1.0 CSP sandbox, 2.5s watchdog, and `Fog-of-War` hex map.
+- [x] **Phase 2:** `Receipt-Vault` Merkle chain, Zero-Weight `Buddy`, `DNA-Avatar`, and 4 starter cartridges (`Vector-Breach`, `Formula-Web`, `Error-Ledger`, `Circuit-Zero`).
+- [x] **Phase 3:** Native Reference Reader, `Dead-Drop` focus lock, `LAN-Arena` local WebSocket server, `Ghost-Run`, and `.cart.html` exporter.
+- [ ] **Phase 4:** Lazy Model Manager, `Baton-Pass Runtime` (`Gemma 4-E2B` + `Qwen3-4B`), live `Buddy`, `Devil's-Advocate`, `Feynman-Mic`, `Living-Text`, and `Anti-Slop-Lens`.
+- [ ] **Phase 5:** Mobile `Cartridge-Forge`, 5-Second Sandbox Linter, and `Bug-Museum` procedural mutator.
+- [ ] **Phase 6:** Zero-dollar cloud (`Turso`, Google Drive `Vault-Bounce`, GitHub Org PR CI + jsDelivr) and in-app Hub browser.
+- [ ] **Phase 7:** Remaining starter cartridges (`Logic-Siege`, `Stoich-Core`, `Chrono-Glitch`, `Omni-Pulse`, `Optics-Bench`), `PipeHub`, 4 GB RAM torture test, and signed releases.
+
+---
+
+## License
+
+Released under the **MIT License**. Community cartridges published to the public Hub Registry are open-source and remixable inside the `Cartridge-Forge`.
