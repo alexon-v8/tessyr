@@ -43,6 +43,10 @@ export interface CartridgeManifest {
   antiCheat: {
     minSolveMs: number;
   };
+  pipe?: {
+    accepts?: string[];
+    emits?: string[];
+  };
   entryHtml: string;
 }
 
@@ -52,6 +56,10 @@ export interface SessionContext {
   topicTag: string;
   seed: string;
   subMode: 'study-game' | 'break-room';
+  pipeInput?: {
+    mimeType: string;
+    data: unknown;
+  };
 }
 
 export interface MasteryAttemptParams {
@@ -284,6 +292,38 @@ export interface PkceAuthRequest {
   codeVerifier: string;
   state: string;
   scope: string;
+}
+
+export interface SyllabusPack {
+  id: string;
+  title: string;
+  author: string;
+  version: string;
+  parentPackId?: string;
+  nodes: SyllabusNode[];
+  drillScripts: string[];
+  createdAt: number;
+}
+
+export interface AnchorPackEntry {
+  id: string;
+  title: string;
+  board: string;
+  grade: string;
+  datasetUrl: string;
+  sha256: string;
+  sizeLabel: string;
+  refs: Array<{
+    title: string;
+    topicTag: string;
+    body: string;
+  }>;
+}
+
+export interface PipeMacro {
+  id: string;
+  name: string;
+  steps: string[];
 }
 
 export type WatchdogStatus = 'starting' | 'alive' | 'halted' | 'stopped';

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="tessyrCyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+    <linearGradient id="tessyrAmber" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#D97706" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="#020617" />
+  <polygon points="64,14 108,39 108,89 64,114 20,89 20,39" fill="#0F172A" stroke="url(#tessyrCyan)" stroke-width="4" />
+  <polygon points="64,30 94,47 94,81 64,98 34,81 34,47" fill="none" stroke="#1E293B" stroke-width="2" />
+  <path d="M44 48 H84 M64 48 V86" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round" />
+  <circle cx="64" cy="48" r="6" fill="url(#tessyrAmber)" />
+  <circle cx="64" cy="86" r="5" fill="url(#tessyrCyan)" />
+</svg>

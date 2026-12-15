@@ -252,7 +252,10 @@ export const FORMULA_WEB_HTML = `<!DOCTYPE html>
     </div>
 
     <div class="card actions">
-      <button id="btn-mastery" class="primary" disabled>Log Practice Mastery (Solve &ge; 1 first)</button>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;">
+        <button id="btn-mastery" class="primary" disabled>Log Practice Mastery (Solve &ge; 1 first)</button>
+        <button id="btn-pipe" class="primary" style="border-color:var(--amber);color:var(--amber);background:rgba(245,158,11,0.14);">Send Solved Params to Pipe</button>
+      </div>
       <span class="status" id="mastery-status">Tap any formula node above to start.</span>
     </div>
   </div>
@@ -608,6 +611,26 @@ export const FORMULA_WEB_HTML = `<!DOCTYPE html>
         }
       });
 
+      document.getElementById('btn-pipe').addEventListener('click', async function() {
+        var f = findFormula(activeId);
+        var out = f.solve[activeVar].fn(values);
+        if (!window.HubSDK || !window.HubSDK.pipe) {
+          masteryStatus.textContent = 'Pipe API unavailable.';
+          return;
+        }
+        try {
+          await window.HubSDK.pipe.emit('application/vnd.tessyr.formula-params+json', {
+            formula: f.eq,
+            target: activeVar,
+            result: isFinite(out) ? Number(out.toFixed(4)) : null,
+            values: values
+          });
+          masteryStatus.textContent = 'Sent ' + f.name + ' params to Pipe!';
+        } catch (err) {
+          masteryStatus.textContent = 'Pipe error: ' + err.message;
+        }
+      });
+
       if (window.HubSDK && window.HubSDK.lifecycle) {
         window.HubSDK.lifecycle.ready().then(function() {
           if (window.HubSDK.storage) {
@@ -639,7 +662,11 @@ export const FORMULA_WEB_MANIFEST: CartridgeManifest = {
   title: 'Formula-Web: Algebraic Solver & Graph',
   hub: 'UtilHub',
   topicTag: 'physics:energy',
-  permissions: ['lifecycle', 'storage', 'mastery'],
+  permissions: ['lifecycle', 'storage', 'mastery', 'pipe'],
+  pipe: {
+    accepts: ['application/vnd.tessyr.text-params+json'],
+    emits: ['application/vnd.tessyr.formula-params+json'],
+  },
   maxBundleBytes: 51200,
   antiCheat: {
     minSolveMs: 1000,

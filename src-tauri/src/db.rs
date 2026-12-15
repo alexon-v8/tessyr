@@ -24,7 +24,7 @@ impl DbState {
         }
         let conn = Connection::open(db_path)
             .map_err(|e| format!("Failed to open SQLite database: {e}"))?;
-        Self::from_connection(conn)
+        Self::from_connection(conn, false)
     }
 
     /// Opens an in-memory SQLite database for unit tests.
@@ -32,12 +32,25 @@ impl DbState {
     pub fn open_in_memory() -> Result<Self, String> {
         let conn = Connection::open_in_memory()
             .map_err(|e| format!("Failed to open in-memory SQLite database: {e}"))?;
-        Self::from_connection(conn)
+        Self::from_connection(conn, true)
     }
 
-    fn from_connection(conn: Connection) -> Result<Self, String> {
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+    fn from_connection(conn: Connection, is_in_memory: bool) -> Result<Self, String> {
+        if is_in_memory {
+            conn.execute_batch(
+                "PRAGMA cache_size = -2000; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+            )
             .map_err(|e| format!("Failed to configure SQLite pragmas: {e}"))?;
+        } else {
+            conn.execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 PRAGMA journal_size_limit = 4194304;
+                 PRAGMA cache_size = -2000;
+                 PRAGMA synchronous = NORMAL;
+                 PRAGMA foreign_keys = ON;",
+            )
+            .map_err(|e| format!("Failed to configure SQLite WAL pragmas: {e}"))?;
+        }
         init_schema(&conn).map_err(|e| format!("Failed to initialize schema: {e}"))?;
         receipts::init_vault_meta(&conn)
             .map_err(|e| format!("Failed to initialize vault metadata: {e}"))?;

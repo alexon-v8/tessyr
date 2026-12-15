@@ -32,8 +32,10 @@ export interface CartridgeRunnerOptions {
   manifest: CartridgeManifest;
   nodeId: string;
   seed?: string;
+  pipeInput?: { mimeType: string; data: unknown };
   onMasteryUpdate?: (result: MasteryResult) => void;
   onMasteryAttempt?: (result: MasteryResult) => void;
+  onPipeEmit?: (payload: { mimeType: string; data: unknown }) => void;
   onWatchdogHalt?: (message: string) => void;
   onWatchdogStatus?: (status: WatchdogStatus) => void;
   onReady?: () => void;
@@ -130,6 +132,7 @@ export class CartridgeRunner {
       topicTag: options.manifest.topicTag,
       seed: options.seed ?? 'default',
       subMode: options.manifest.subMode ?? 'study-game',
+      pipeInput: options.pipeInput,
     };
     this.boundMessageHandler = this.handleWindowMessage.bind(this);
     this.boundLanEventHandler = this.handleLocalLanEvent.bind(this);
@@ -177,6 +180,7 @@ export class CartridgeRunner {
       hub: this.options.manifest.hub,
       seed: this.sessionContext.seed,
       subMode: this.sessionContext.subMode,
+      pipeInput: this.sessionContext.pipeInput,
     });
 
     const headPayload = `${CSP_META_TAG}\n<script>\n${shim}\n</script>`;
@@ -310,6 +314,17 @@ export class CartridgeRunner {
       const perms = this.options.manifest.permissions;
       if (perms.includes('lan')) return 'lan';
       return 'lifecycle';
+    }
+    if (method === 'pipe.emit') {
+      const perms = this.options.manifest.permissions;
+      if (perms.includes('pipe')) return 'pipe';
+      if (
+        this.options.manifest.pipe?.emits &&
+        this.options.manifest.pipe.emits.length > 0
+      ) {
+        return 'lifecycle';
+      }
+      return 'pipe';
     }
     return null;
   }
@@ -502,6 +517,13 @@ export class CartridgeRunner {
           String(params.payload ?? ''),
         );
         return { ok: true };
+
+      case 'pipe.emit':
+        this.options.onPipeEmit?.({
+          mimeType: String(params.mimeType ?? ''),
+          data: params.data,
+        });
+        return { emitted: true };
 
       default:
         throw new Error(`Unsupported RPC method: ${method}`);

@@ -1,6 +1,6 @@
 [package]
 name = "tessyr"
-version = "0.1.0"
+version = "1.0.0"
 description = "Tessyr Phase 1 Desktop Host"
 authors = ["Tessyr Team"]
 edition = "2021"

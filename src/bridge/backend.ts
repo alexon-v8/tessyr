@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
+  AnchorPackEntry,
   AntiSlopSentence,
   BuddyMode,
   BuddyResponse,
@@ -18,10 +19,12 @@ import type {
   MemoryTelemetry,
   MerkleReceiptRow,
   ModelEntry,
+  PipeMacro,
   PkceAuthRequest,
   ReceiptSummary,
   ReferenceDoc,
   SyllabusNode,
+  SyllabusPack,
   SyllabusState,
   VaultState,
 } from '../types/tessyr';
@@ -36,6 +39,9 @@ const STORAGE_REFS_KEY = 'tessyr_refs_v1';
 const STORAGE_MODELS_KEY = 'tessyr_models_v1';
 const STORAGE_HUB_INDEX_KEY = 'tessyr_hub_index_v1';
 const STORAGE_HUB_CACHE_KEY = 'tessyr_hub_cache_v1';
+const STORAGE_ACTIVE_SYLLABUS_TITLE_KEY = 'tessyr_active_syllabus_title_v1';
+const STORAGE_PACKS_KEY = 'tessyr_syllabus_packs_v1';
+const STORAGE_MACROS_KEY = 'tessyr_pipe_macros_v1';
 const DEFAULT_HUB_REGISTRY_URL =
   'https://raw.githubusercontent.com/tessyr-os/hub-registry/main/index.min.json';
 
@@ -712,8 +718,10 @@ export const backend = {
     const clearedCount = nodes.filter((n) => n.state === 'cleared').length;
     const masteryPercent =
       nodes.length > 0 ? Math.round((clearedCount / nodes.length) * 1000) / 10 : 0;
+    const syllabusTitle =
+      localStorage.getItem(STORAGE_ACTIVE_SYLLABUS_TITLE_KEY) || SYLLABUS_TITLE;
     return {
-      syllabusTitle: SYLLABUS_TITLE,
+      syllabusTitle,
       nodes,
       masteryPercent,
       receiptCount: Math.max(attempts.length, receipts.length),
@@ -1676,6 +1684,204 @@ export const backend = {
       bin += String.fromCharCode(combined[i]);
     }
     return btoa(bin);
+  },
+
+  async listSyllabusPacks(): Promise<SyllabusPack[]> {
+    const raw = localStorage.getItem(STORAGE_PACKS_KEY);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as SyllabusPack[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      } catch {
+        // Fall through to default seed
+      }
+    }
+    const defaultPack: SyllabusPack = {
+      id: 'pack.physics-math-foundations',
+      title: SYLLABUS_TITLE,
+      author: 'Tessyr Core',
+      version: '1.0.0',
+      nodes: createSeedNodes(),
+      drillScripts: ['devteam.sdk-selftest', 'devteam.vector-breach', 'devteam.formula-web'],
+      createdAt: Math.floor(Date.now() / 1000),
+    };
+    localStorage.setItem(STORAGE_PACKS_KEY, JSON.stringify([defaultPack]));
+    return [defaultPack];
+  },
+
+  async forkCurrentSyllabus(title: string, author: string): Promise<SyllabusPack> {
+    const [state, packs] = await Promise.all([
+      backend.getSyllabusState(),
+      backend.listSyllabusPacks(),
+    ]);
+    const forked: SyllabusPack = {
+      id: `pack.fork_${Date.now().toString(36)}`,
+      title: title.trim() || `${state.syllabusTitle} (Fork)`,
+      author: author.trim() || 'Student Author',
+      version: '1.0.0',
+      parentPackId: packs[0]?.id,
+      nodes: state.nodes.map((n) => ({ ...n })),
+      drillScripts: Array.from(new Set(state.nodes.map((n) => n.cartridgeId))),
+      createdAt: Math.floor(Date.now() / 1000),
+    };
+    const next = [forked, ...packs];
+    localStorage.setItem(STORAGE_PACKS_KEY, JSON.stringify(next));
+    return forked;
+  },
+
+  async importSyllabusPack(packJson: string): Promise<SyllabusPack> {
+    const parsed = JSON.parse(packJson) as Partial<SyllabusPack>;
+    if (!parsed || !parsed.title || !Array.isArray(parsed.nodes)) {
+      throw new Error('Invalid .pack.json: expected title and nodes array');
+    }
+    const pack: SyllabusPack = {
+      id: parsed.id || `pack.import_${Date.now().toString(36)}`,
+      title: String(parsed.title),
+      author: String(parsed.author || 'Community'),
+      version: String(parsed.version || '1.0.0'),
+      parentPackId: parsed.parentPackId,
+      nodes: parsed.nodes,
+      drillScripts: Array.isArray(parsed.drillScripts) ? parsed.drillScripts : [],
+      createdAt: parsed.createdAt ?? Math.floor(Date.now() / 1000),
+    };
+    const packs = (await backend.listSyllabusPacks()).filter((p) => p.id !== pack.id);
+    packs.unshift(pack);
+    localStorage.setItem(STORAGE_PACKS_KEY, JSON.stringify(packs));
+    return pack;
+  },
+
+  async activateSyllabusPack(packId: string): Promise<SyllabusState> {
+    const packs = await backend.listSyllabusPacks();
+    const target = packs.find((p) => p.id === packId);
+    if (!target) {
+      throw new Error(`SyllabusPack "${packId}" not found`);
+    }
+    saveLocalNodes(target.nodes);
+    localStorage.setItem(STORAGE_ACTIVE_SYLLABUS_TITLE_KEY, target.title);
+    return backend.getSyllabusState();
+  },
+
+  async listAnchorPacks(): Promise<AnchorPackEntry[]> {
+    const rawSeeds: Array<Omit<AnchorPackEntry, 'sha256'>> = [
+      {
+        id: 'anchor.cbse-11-physics',
+        title: 'CBSE Class 11 Physics Core',
+        board: 'CBSE',
+        grade: 'Grade 11',
+        datasetUrl: 'tessyr://anchor/cbse-11-physics',
+        sizeLabel: '14 KB',
+        refs: [
+          {
+            title: 'CBSE 11: Laws of Motion & Impulse',
+            topicTag: 'physics:dynamics',
+            body: 'Newton second law F = dp/dt; impulse J = F*dt = mv - mu; conservation of linear momentum in isolated systems.',
+          },
+          {
+            title: 'CBSE 11: Work-Energy Theorem',
+            topicTag: 'physics:energy',
+            body: 'Net work done equals change in kinetic energy W_net = 0.5*m*v^2 - 0.5*m*u^2; conservative forces preserve mechanical energy.',
+          },
+        ],
+      },
+      {
+        id: 'anchor.ap-physics-1',
+        title: 'AP Physics 1 & Optics Bridge',
+        board: 'AP / CollegeBoard',
+        grade: 'Grade 11-12',
+        datasetUrl: 'tessyr://anchor/ap-physics-1',
+        sizeLabel: '12 KB',
+        refs: [
+          {
+            title: 'AP Physics: Rotational & Projectile Kinematics',
+            topicTag: 'physics:kinematics',
+            body: 'Horizontal velocity vx = v*cos(theta) remains constant; vertical motion obeys y = vy*t - 0.5*g*t^2.',
+          },
+          {
+            title: 'AP Physics: Thin Lens & Snell Law',
+            topicTag: 'physics:optics',
+            body: 'Thin lens equation 1/f = 1/u + 1/v with magnification m = -v/u; Snell law n1*sin(theta1) = n2*sin(theta2).',
+          },
+        ],
+      },
+    ];
+
+    const entries: AnchorPackEntry[] = [];
+    for (const seed of rawSeeds) {
+      const sha256 = await sha256Hex(JSON.stringify(seed.refs));
+      entries.push({ ...seed, sha256 });
+    }
+    return entries;
+  },
+
+  async downloadAnchorPack(
+    entry: AnchorPackEntry,
+  ): Promise<{ indexedCount: number; source: 'lan-peer' | 'cdn' | 'local' }> {
+    const peers = await backend.lanGetPeers();
+    const hasLanPeer = peers.length > 1;
+    const source: 'lan-peer' | 'cdn' | 'local' = hasLanPeer
+      ? 'lan-peer'
+      : entry.datasetUrl.startsWith('tessyr://')
+        ? 'local'
+        : 'cdn';
+
+    const actualSha = await sha256Hex(JSON.stringify(entry.refs));
+    if (actualSha.toLowerCase() !== entry.sha256.toLowerCase()) {
+      throw new Error(
+        `ERR_SHA256_MISMATCH: expected ${entry.sha256.slice(0, 12)}..., got ${actualSha.slice(0, 12)}...`,
+      );
+    }
+
+    const existing = loadLocalRefs();
+    const now = Math.floor(Date.now() / 1000);
+    const byUrl = new Map(existing.map((r) => [r.url, r]));
+    for (const refItem of entry.refs) {
+      const url = `${entry.datasetUrl}#${encodeURIComponent(refItem.title)}`;
+      byUrl.set(url, {
+        title: refItem.title,
+        url,
+        topicTag: refItem.topicTag,
+        body: refItem.body,
+        fetchedAt: now,
+      });
+    }
+    saveLocalRefs(Array.from(byUrl.values()));
+    return { indexedCount: entry.refs.length, source };
+  },
+
+  async listPipeMacros(): Promise<PipeMacro[]> {
+    const raw = localStorage.getItem(STORAGE_MACROS_KEY);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as PipeMacro[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      } catch {
+        // Fall through to defaults
+      }
+    }
+    const defaults: PipeMacro[] = [
+      {
+        id: 'macro.formula-to-trap',
+        name: 'Formula-Web → Trap-Pack 01',
+        steps: ['devteam.formula-web', 'devteam.trap-pack-01'],
+      },
+      {
+        id: 'macro.optics-to-trap',
+        name: 'Optics-Bench → Trap-Pack 01',
+        steps: ['devteam.optics-bench', 'devteam.trap-pack-01'],
+      },
+    ];
+    localStorage.setItem(STORAGE_MACROS_KEY, JSON.stringify(defaults));
+    return defaults;
+  },
+
+  async savePipeMacro(macro: PipeMacro): Promise<void> {
+    const existing = (await backend.listPipeMacros()).filter((m) => m.id !== macro.id);
+    existing.unshift(macro);
+    localStorage.setItem(STORAGE_MACROS_KEY, JSON.stringify(existing));
   },
 };
 

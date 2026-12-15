@@ -15,8 +15,10 @@ import type {
   SyllabusNode,
 } from '../types/tessyr';
 import { DeadDrop } from './DeadDrop';
+import { PackHubView } from './PackHub';
+import { PipeHubView } from './PipeHub';
 
-type HubsSubTab = 'cartridges' | 'reader' | 'lan';
+type HubsSubTab = 'cartridges' | 'packhub' | 'pipehub' | 'reader' | 'lan';
 
 function escapeHtml(text: string): string {
   return text
@@ -29,6 +31,8 @@ function escapeHtml(text: string): string {
 export interface HubsViewOptions {
   container: HTMLElement;
   onLaunchCartridge: (manifest: CartridgeManifest, nodeId: string) => void;
+  onRunPipeMacro: (steps: CartridgeManifest[]) => void;
+  onSyllabusActivated: () => void;
   onVaultUpdate: () => void;
   onToast: (msg: string) => void;
 }
@@ -39,6 +43,8 @@ export class HubsView {
     manifest: CartridgeManifest,
     nodeId: string,
   ) => void;
+  private readonly onRunPipeMacro: (steps: CartridgeManifest[]) => void;
+  private readonly onSyllabusActivated: () => void;
   private readonly onVaultUpdate: () => void;
   private readonly onToast: (msg: string) => void;
 
@@ -70,6 +76,8 @@ export class HubsView {
   constructor(options: HubsViewOptions) {
     this.container = options.container;
     this.onLaunchCartridge = options.onLaunchCartridge;
+    this.onRunPipeMacro = options.onRunPipeMacro;
+    this.onSyllabusActivated = options.onSyllabusActivated;
     this.onVaultUpdate = options.onVaultUpdate;
     this.onToast = options.onToast;
     void this.refreshRegistryAndCache();
@@ -155,6 +163,8 @@ export class HubsView {
       </div>
       <div class="hubs-subtab-bar">
         <button type="button" class="hub-filter-pill${this.activeSubTab === 'cartridges' ? ' is-active' : ''}" data-hubs-sub="cartridges">Registry &amp; Cartridges</button>
+        <button type="button" class="hub-filter-pill${this.activeSubTab === 'packhub' ? ' is-active' : ''}" data-hubs-sub="packhub">PackHub</button>
+        <button type="button" class="hub-filter-pill${this.activeSubTab === 'pipehub' ? ' is-active' : ''}" data-hubs-sub="pipehub">PipeHub</button>
         <button type="button" class="hub-filter-pill${this.activeSubTab === 'reader' ? ' is-active' : ''}" data-hubs-sub="reader">Reference Reader</button>
         <button type="button" class="hub-filter-pill${this.activeSubTab === 'lan' ? ' is-active' : ''}" data-hubs-sub="lan">LAN-Arena &amp; Dead-Drop</button>
       </div>
@@ -162,6 +172,10 @@ export class HubsView {
 
     if (this.activeSubTab === 'cartridges') {
       this.renderCartridges(subTabHeader);
+    } else if (this.activeSubTab === 'packhub') {
+      this.renderPackHub(subTabHeader);
+    } else if (this.activeSubTab === 'pipehub') {
+      this.renderPipeHub(subTabHeader);
     } else if (this.activeSubTab === 'reader') {
       this.renderReader(subTabHeader);
     } else {
@@ -176,6 +190,36 @@ export class HubsView {
         }
         this.render();
       });
+    });
+  }
+
+  private renderPackHub(subTabHeader: string): void {
+    this.container.innerHTML = `
+      <div class="subview-scroll">
+        ${subTabHeader}
+        <div data-packhub-host style="display:flex;flex-direction:column;gap:12px;"></div>
+      </div>
+    `;
+    const host = this.container.querySelector('[data-packhub-host]') as HTMLElement;
+    new PackHubView({
+      container: host,
+      onSyllabusActivated: () => this.onSyllabusActivated(),
+      onToast: (msg) => this.onToast(msg),
+    });
+  }
+
+  private renderPipeHub(subTabHeader: string): void {
+    this.container.innerHTML = `
+      <div class="subview-scroll">
+        ${subTabHeader}
+        <div data-pipehub-host style="display:flex;flex-direction:column;gap:12px;"></div>
+      </div>
+    `;
+    const host = this.container.querySelector('[data-pipehub-host]') as HTMLElement;
+    new PipeHubView({
+      container: host,
+      onRunMacro: (steps) => this.onRunPipeMacro(steps),
+      onToast: (msg) => this.onToast(msg),
     });
   }
 

@@ -594,4 +594,30 @@ mod tests {
         assert_eq!(tags[0].verdict, "verified");
         assert_eq!(tags[1].verdict, "unverified");
     }
+
+    #[test]
+    fn low_ram_4gb_torture_test_zero_oom() {
+        let hw = crate::models::build_hardware_profile(4 * 1024 * 1024 * 1024, "windows");
+        assert!(hw.qwen_locked);
+
+        let db = DbState::open_in_memory().unwrap();
+        let conn = db.conn.lock().unwrap();
+        let pinned = PinnedPrefix::new();
+        let modes = ["socratic", "devils-advocate", "anti-slop"];
+
+        for i in 0..20 {
+            let mode = modes[i % modes.len()];
+            let res = build_grounded_reason_result(
+                &conn,
+                "Ohm's Law electrical power series resistance circuit.",
+                "physics:circuits",
+                mode,
+                "zero-weight-fts5",
+                &pinned,
+            )
+            .expect("Zero-Weight Buddy must succeed under 4GB profile");
+            assert_eq!(res.engine, "zero-weight-fts5");
+            assert!(res.delta_tokens < 200);
+        }
+    }
 }

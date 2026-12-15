@@ -140,11 +140,10 @@ function runStaticChecks(manifest: CartridgeManifest): {
     const lineNum = i + 1;
     const line = lines[i];
 
-    // Check external URLs (exempt standard SVG XML namespace)
-    const sanitizedForXmlns = line.replace(
-      /xmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/gi,
-      '',
-    );
+    // Check external URLs (exempt standard W3C SVG/XHTML XML namespace URIs)
+    const sanitizedForXmlns = line
+      .replace(/["']http:\/\/www\.w3\.org\/2000\/svg["']/gi, '""')
+      .replace(/["']http:\/\/www\.w3\.org\/1999\/xhtml["']/gi, '""');
     if (/https?:\/\//i.test(sanitizedForXmlns)) {
       diagnostics.push({
         rule: 'ERR_EXTERNAL_URL',

@@ -12,4 +12,7 @@ export default defineConfig({
     minify: 'esbuild',
     sourcemap: false,
   },
+  esbuild: {
+    drop: ['debugger'],
+  },
 });

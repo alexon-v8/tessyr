@@ -6,6 +6,10 @@ export interface HubSdkSessionContext {
   hub: string;
   seed: string;
   subMode: 'study-game' | 'break-room';
+  pipeInput?: {
+    mimeType: string;
+    data: unknown;
+  };
 }
 
 export function buildHubSdkShim(sessionContext: HubSdkSessionContext): string {
@@ -128,6 +132,11 @@ export function buildHubSdkShim(sessionContext: HubSdkSessionContext): string {
           var idx = lanListeners.indexOf(cb);
           if (idx >= 0) lanListeners.splice(idx, 1);
         };
+      }
+    }),
+    pipe: Object.freeze({
+      emit: function(mimeType, data) {
+        return callRpc('pipe.emit', { mimeType: String(mimeType), data: data });
       }
     })
   });

@@ -263,6 +263,14 @@ class TessyrApp {
         this.buddyDrawer.setContextTag(manifest.topicTag);
         this.cartridgeModal.open(manifest, nodeId, { ghostMode: false });
       },
+      onRunPipeMacro: (steps) => {
+        this.runPipeMacroChain(steps, 0, undefined);
+      },
+      onSyllabusActivated: () => {
+        this.selectedNodeId = null;
+        this.nodeSheet.close();
+        void this.refreshState();
+      },
       onVaultUpdate: () => {
         void this.refreshState();
         void this.vaultView.refresh();
@@ -335,6 +343,31 @@ class TessyrApp {
     });
 
     this.updateOnlineStatus();
+  }
+
+  private runPipeMacroChain(
+    steps: CartridgeManifest[],
+    index: number,
+    pipeInput: { mimeType: string; data: unknown } | undefined,
+  ): void {
+    const manifest = steps[index];
+    if (!manifest) return;
+    this.buddyDrawer.setContextTag(manifest.topicTag);
+    this.cartridgeModal.open(manifest, 'n1_sdk_selftest', {
+      ghostMode: false,
+      pipeInput,
+      onPipeEmit: (payload) => {
+        const nextIdx = index + 1;
+        if (nextIdx < steps.length) {
+          this.showToast(
+            `Pipe emitted ${payload.mimeType} → launching ${steps[nextIdx].title}`,
+          );
+          this.runPipeMacroChain(steps, nextIdx, payload);
+        } else {
+          this.showToast(`Pipe Macro complete (${payload.mimeType})`);
+        }
+      },
+    });
   }
 
   private resolveNodeManifest(node: SyllabusNode): CartridgeManifest {

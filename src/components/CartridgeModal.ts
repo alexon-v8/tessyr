@@ -31,6 +31,10 @@ export class CartridgeModal {
   private activeManifest: CartridgeManifest | null = null;
   private activeNodeId: string | null = null;
   private ghostMode = false;
+  private pipeInput: { mimeType: string; data: unknown } | undefined = undefined;
+  private onPipeEmit:
+    | ((payload: { mimeType: string; data: unknown }) => void)
+    | undefined = undefined;
 
   constructor(options: CartridgeModalOptions) {
     this.modalEl = options.modalEl;
@@ -105,11 +109,17 @@ export class CartridgeModal {
   public open(
     manifest: CartridgeManifest,
     nodeId: string,
-    opts?: { ghostMode?: boolean },
+    opts?: {
+      ghostMode?: boolean;
+      pipeInput?: { mimeType: string; data: unknown };
+      onPipeEmit?: (payload: { mimeType: string; data: unknown }) => void;
+    },
   ): void {
     this.activeManifest = manifest;
     this.activeNodeId = nodeId;
     this.ghostMode = Boolean(opts?.ghostMode);
+    this.pipeInput = opts?.pipeInput;
+    this.onPipeEmit = opts?.onPipeEmit;
     this.titleEl.textContent = this.ghostMode
       ? `${manifest.title} · Ghost-Run`
       : manifest.title;
@@ -142,6 +152,8 @@ export class CartridgeModal {
       container: this.mountEl,
       manifest,
       nodeId: this.activeNodeId,
+      pipeInput: this.pipeInput,
+      onPipeEmit: (payload) => this.onPipeEmit?.(payload),
       onMasteryUpdate: (result) => this.onMasteryUpdate(result),
       onMasteryAttempt: (result) => {
         if (!result.accepted) {
