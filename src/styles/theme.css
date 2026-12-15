@@ -1503,3 +1503,164 @@ body {
   font-size: 11px;
   color: var(--text-muted);
 }
+
+
+/* ==========================================================================
+   Phase 3: GhostBar, DeadDrop, Reference Reader & LAN-Arena
+   ========================================================================== */
+.ghost-bar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid var(--border-strong);
+  backdrop-filter: blur(8px);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.ghost-bar-badge {
+  color: var(--text-muted);
+}
+
+.ghost-bar-delta {
+  font-weight: 700;
+}
+
+.ghost-bar-delta.is-ahead {
+  color: var(--accent-cyan);
+}
+
+.ghost-bar-delta.is-behind {
+  color: var(--accent-amber);
+}
+
+.ghost-bar-target {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.ghost-bar-penalty {
+  color: var(--accent-danger);
+  font-weight: 700;
+}
+
+.ghost-bar-penalty.is-flashing {
+  animation: watchdogPulse 0.45s ease-in-out infinite;
+}
+
+.hubs-subtab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 10px;
+}
+
+.hub-card-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reader-controls,
+.lan-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.reader-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.reader-row .buddy-input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.reader-doc-card {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reader-doc-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  user-select: text;
+}
+
+.lan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.lan-qr-box {
+  background: #ffffff;
+  padding: 10px;
+  border-radius: 12px;
+  width: 160px;
+  height: 160px;
+  display: grid;
+  place-items: center;
+}
+
+.lan-qr-box svg {
+  width: 100%;
+  height: 100%;
+}
+
+.deaddrop-card {
+  gap: 12px;
+}
+
+.deaddrop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.deaddrop-mode-toggle,
+.deaddrop-presets,
+.deaddrop-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.deaddrop-clock {
+  font-family: var(--font-mono);
+  font-size: 36px;
+  font-weight: 700;
+  color: var(--accent-cyan);
+  letter-spacing: 0.04em;
+}
+
+.deaddrop-recall {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}

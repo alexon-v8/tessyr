@@ -15,6 +15,7 @@ export function buildHubSdkShim(sessionContext: HubSdkSessionContext): string {
   'use strict';
   var CONTEXT = ${safeContextJson};
   var pending = Object.create(null);
+  var lanListeners = [];
   var nextId = 1;
 
   window.addEventListener('message', function(event) {
@@ -26,6 +27,13 @@ export function buildHubSdkShim(sessionContext: HubSdkSessionContext): string {
         __tessyrWatchdog: 'PONG',
         nonce: data.nonce
       }, '*');
+      return;
+    }
+
+    if (data.__tessyrLanEvent === true) {
+      for (var i = 0; i < lanListeners.length; i++) {
+        try { lanListeners[i](data.payload); } catch (e) {}
+      }
       return;
     }
 
@@ -97,6 +105,29 @@ export function buildHubSdkShim(sessionContext: HubSdkSessionContext): string {
     ai: Object.freeze({
       reason: function(prompt) {
         return callRpc('ai.reason', { prompt: String(prompt) });
+      },
+      searchReferences: function(query) {
+        return callRpc('ai.searchReferences', { query: String(query) });
+      }
+    }),
+    lan: Object.freeze({
+      getPeers: function() {
+        return callRpc('lan.getPeers', {});
+      },
+      broadcast: function(payload) {
+        return callRpc('lan.broadcast', { payload: String(payload) });
+      },
+      sendTo: function(peerId, payload) {
+        return callRpc('lan.sendTo', { peerId: String(peerId), payload: String(payload) });
+      },
+      onMessage: function(cb) {
+        if (typeof cb === 'function') {
+          lanListeners.push(cb);
+        }
+        return function() {
+          var idx = lanListeners.indexOf(cb);
+          if (idx >= 0) lanListeners.splice(idx, 1);
+        };
       }
     })
   });

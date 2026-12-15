@@ -126,4 +126,36 @@ export interface BuddyResponse {
 
 export type BuddyStubResponse = BuddyResponse;
 
+export interface ReferenceDoc {
+  title: string;
+  url: string;
+  topicTag: string;
+  body: string;
+  fetchedAt: number;
+}
+
+export interface LanPeer {
+  id: string;
+  name: string;
+  joinedAt: number;
+}
+
+export interface LanRoomInfo {
+  active: boolean;
+  roomName: string;
+  roomCode: string;
+  wsUrl: string;
+  qrSvg: string;
+  peers: LanPeer[];
+}
+
+export interface GhostTraceRecord {
+  id: number;
+  cartridgeId: string;
+  seed: string;
+  totalMs: number;
+  keyframes: Array<{ t: number; [k: string]: unknown }>;
+  createdAt: number;
+}
+
 export type WatchdogStatus = 'starting' | 'alive' | 'halted' | 'stopped';

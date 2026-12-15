@@ -2,10 +2,14 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   BuddyResponse,
   BuddySnippet,
+  GhostTraceRecord,
   IntegrityReport,
+  LanPeer,
+  LanRoomInfo,
   MasteryResult,
   MerkleReceiptRow,
   ReceiptSummary,
+  ReferenceDoc,
   SyllabusNode,
   SyllabusState,
   VaultState,
@@ -17,6 +21,7 @@ const STORAGE_ATTEMPTS_KEY = 'tessyr_attempts_v1';
 const STORAGE_RECEIPTS_KEY = 'tessyr_receipts_v1';
 const STORAGE_VAULT_META_KEY = 'tessyr_vault_meta_v1';
 const STORAGE_GHOST_TRACES_KEY = 'tessyr_ghost_traces_v1';
+const STORAGE_REFS_KEY = 'tessyr_refs_v1';
 
 const KV_QUOTA_BYTES = 256 * 1024;
 const SYLLABUS_TITLE = 'Physics & Math Foundations';
@@ -527,6 +532,159 @@ export interface SubmitMasteryInput {
   sessionId: string;
 }
 
+function submitMasteryAttemptFn(input: SubmitMasteryInput): Promise<MasteryResult>;
+function submitMasteryAttemptFn(
+  nodeId: string,
+  cartridgeId: string,
+  promptHash: string,
+  elapsedMs: number,
+  difficulty: number,
+  score: number,
+  sessionId: string,
+): Promise<MasteryResult>;
+async function submitMasteryAttemptFn(
+  inputOrNodeId: SubmitMasteryInput | string,
+  cartridgeId?: string,
+  promptHash?: string,
+  elapsedMs?: number,
+  difficulty?: number,
+  score?: number,
+  sessionId?: string,
+): Promise<MasteryResult> {
+  const input: SubmitMasteryInput =
+    typeof inputOrNodeId === 'string'
+      ? {
+          nodeId: inputOrNodeId,
+          cartridgeId: cartridgeId ?? '',
+          promptHash: promptHash ?? '',
+          elapsedMs: elapsedMs ?? 0,
+          difficulty: difficulty ?? 1,
+          score: score ?? 1,
+          sessionId: sessionId ?? '',
+        }
+      : inputOrNodeId;
+
+  if (isTauri()) {
+    return invoke<MasteryResult>('submit_mastery_attempt', {
+      nodeId: input.nodeId,
+      cartridgeId: input.cartridgeId,
+      promptHash: input.promptHash,
+      elapsedMs: input.elapsedMs,
+      difficulty: input.difficulty,
+      score: input.score,
+      sessionId: input.sessionId,
+    });
+  }
+
+  const nodes = loadLocalNodes();
+  const target = nodes.find((n) => n.id === input.nodeId);
+  if (!target) {
+    return {
+      accepted: false,
+      code: 'NODE_NOT_FOUND',
+      message: `Node "${input.nodeId}" not found`,
+      unlockedNodes: [],
+      nodeState: 'fogged',
+      masteryLevel: 0,
+    };
+  }
+
+  if (input.elapsedMs < target.minSolveMs) {
+    return {
+      accepted: false,
+      code: 'TOO_FAST',
+      message: `Solve time ${input.elapsedMs}ms is below minimum ${target.minSolveMs}ms`,
+      unlockedNodes: [],
+      nodeState: target.state,
+      masteryLevel: target.masteryLevel,
+    };
+  }
+
+  const attempts = loadLocalAttempts();
+  const duplicate = attempts.some(
+    (a) => a.sessionId === input.sessionId && a.promptHash === input.promptHash,
+  );
+  if (duplicate) {
+    return {
+      accepted: false,
+      code: 'DUPLICATE_HASH',
+      message: 'Duplicate promptHash for this session',
+      unlockedNodes: [],
+      nodeState: target.state,
+      masteryLevel: target.masteryLevel,
+    };
+  }
+
+  attempts.push({
+    nodeId: input.nodeId,
+    cartridgeId: input.cartridgeId,
+    promptHash: input.promptHash,
+    elapsedMs: input.elapsedMs,
+    difficulty: input.difficulty,
+    score: input.score,
+    sessionId: input.sessionId,
+    createdAt: Date.now(),
+  });
+  saveLocalAttempts(attempts);
+
+  target.state = 'cleared';
+  target.masteryLevel = Math.min(5, target.masteryLevel + 1);
+
+  const clearedIds = new Set(
+    nodes.filter((n) => n.state === 'cleared').map((n) => n.id),
+  );
+  const unlockedNodes: string[] = [];
+  for (const node of nodes) {
+    if (
+      node.state === 'fogged' &&
+      node.prerequisites.every((prereq) => clearedIds.has(prereq))
+    ) {
+      node.state = 'frontier';
+      unlockedNodes.push(node.id);
+    }
+  }
+
+  saveLocalNodes(nodes);
+
+  // Append SHA-256 Merkle Receipt & update Vault Meta
+  const receipts = loadLocalReceipts();
+  const id = receipts.length > 0 ? receipts[receipts.length - 1].id + 1 : 1;
+  const prevHash = receipts.length > 0 ? receipts[receipts.length - 1].hash : GENESIS_HASH;
+  const timestamp = Math.floor(Date.now() / 1000);
+  const hash = await sha256Hex(
+    `${prevHash}${input.nodeId}${input.promptHash}${input.elapsedMs}${input.difficulty}${timestamp}`,
+  );
+  receipts.push({
+    id,
+    prevHash,
+    nodeId: input.nodeId,
+    promptHash: input.promptHash,
+    elapsedMs: input.elapsedMs,
+    difficulty: input.difficulty,
+    timestamp,
+    hash,
+  });
+  saveLocalReceipts(receipts);
+
+  const meta = loadLocalVaultMeta(nodes);
+  meta.merkleRoot = await computeMerkleRoot(receipts);
+  meta.unlockedBitmask = computeUnlockedBitmask(nodes);
+  meta.breakRoomCredits += 5;
+  saveLocalVaultMeta(meta);
+
+  return {
+    accepted: true,
+    code: 'ACCEPTED',
+    message:
+      unlockedNodes.length > 0
+        ? `Mastery accepted! Unlocked ${unlockedNodes.length} node(s).`
+        : 'Mastery accepted!',
+    unlockedNodes,
+    nodeState: target.state,
+    masteryLevel: target.masteryLevel,
+  };
+}
+
 export const backend = {
   async getSyllabusState(): Promise<SyllabusState> {
     if (isTauri()) {
@@ -597,127 +755,7 @@ export const backend = {
     return Object.keys(store[cartridgeId] ?? {});
   },
 
-  async submitMasteryAttempt(input: SubmitMasteryInput): Promise<MasteryResult> {
-    if (isTauri()) {
-      return invoke<MasteryResult>('submit_mastery_attempt', {
-        nodeId: input.nodeId,
-        cartridgeId: input.cartridgeId,
-        promptHash: input.promptHash,
-        elapsedMs: input.elapsedMs,
-        difficulty: input.difficulty,
-        score: input.score,
-        sessionId: input.sessionId,
-      });
-    }
-
-    const nodes = loadLocalNodes();
-    const target = nodes.find((n) => n.id === input.nodeId);
-    if (!target) {
-      return {
-        accepted: false,
-        code: 'NODE_NOT_FOUND',
-        message: `Node "${input.nodeId}" not found`,
-        unlockedNodes: [],
-        nodeState: 'fogged',
-        masteryLevel: 0,
-      };
-    }
-
-    if (input.elapsedMs < target.minSolveMs) {
-      return {
-        accepted: false,
-        code: 'TOO_FAST',
-        message: `Solve time ${input.elapsedMs}ms is below minimum ${target.minSolveMs}ms`,
-        unlockedNodes: [],
-        nodeState: target.state,
-        masteryLevel: target.masteryLevel,
-      };
-    }
-
-    const attempts = loadLocalAttempts();
-    const duplicate = attempts.some(
-      (a) => a.sessionId === input.sessionId && a.promptHash === input.promptHash,
-    );
-    if (duplicate) {
-      return {
-        accepted: false,
-        code: 'DUPLICATE_HASH',
-        message: 'Duplicate promptHash for this session',
-        unlockedNodes: [],
-        nodeState: target.state,
-        masteryLevel: target.masteryLevel,
-      };
-    }
-
-    attempts.push({
-      nodeId: input.nodeId,
-      cartridgeId: input.cartridgeId,
-      promptHash: input.promptHash,
-      elapsedMs: input.elapsedMs,
-      difficulty: input.difficulty,
-      score: input.score,
-      sessionId: input.sessionId,
-      createdAt: Date.now(),
-    });
-    saveLocalAttempts(attempts);
-
-    target.state = 'cleared';
-    target.masteryLevel = Math.min(5, target.masteryLevel + 1);
-
-    const clearedIds = new Set(
-      nodes.filter((n) => n.state === 'cleared').map((n) => n.id),
-    );
-    const unlockedNodes: string[] = [];
-    for (const node of nodes) {
-      if (
-        node.state === 'fogged' &&
-        node.prerequisites.every((prereq) => clearedIds.has(prereq))
-      ) {
-        node.state = 'frontier';
-        unlockedNodes.push(node.id);
-      }
-    }
-
-    saveLocalNodes(nodes);
-
-    // Append SHA-256 Merkle Receipt & update Vault Meta
-    const receipts = loadLocalReceipts();
-    const id = receipts.length > 0 ? receipts[receipts.length - 1].id + 1 : 1;
-    const prevHash = receipts.length > 0 ? receipts[receipts.length - 1].hash : GENESIS_HASH;
-    const timestamp = Math.floor(Date.now() / 1000);
-    const hash = await sha256Hex(
-      `${prevHash}${input.nodeId}${input.promptHash}${input.elapsedMs}${input.difficulty}${timestamp}`,
-    );
-    receipts.push({
-      id,
-      prevHash,
-      nodeId: input.nodeId,
-      promptHash: input.promptHash,
-      elapsedMs: input.elapsedMs,
-      difficulty: input.difficulty,
-      timestamp,
-      hash,
-    });
-    saveLocalReceipts(receipts);
-
-    const meta = loadLocalVaultMeta(nodes);
-    meta.merkleRoot = await computeMerkleRoot(receipts);
-    meta.unlockedBitmask = computeUnlockedBitmask(nodes);
-    meta.breakRoomCredits += 5;
-    saveLocalVaultMeta(meta);
-
-    return {
-      accepted: true,
-      code: 'ACCEPTED',
-      message:
-        unlockedNodes.length > 0
-          ? `Mastery accepted! Unlocked ${unlockedNodes.length} node(s).`
-          : 'Mastery accepted!',
-      unlockedNodes,
-      nodeState: target.state,
-      masteryLevel: target.masteryLevel,
-    };
-  },
+  submitMasteryAttempt: submitMasteryAttemptFn,
 
   async buddyQuery(contextTag: string, query: string): Promise<BuddyResponse> {
     if (isTauri()) {
@@ -916,6 +954,321 @@ export const backend = {
     });
     saveLocalGhostTraces(traces);
   },
+
+  async getLatestGhostTrace(cartridgeId: string): Promise<GhostTraceRecord | null> {
+    if (isTauri()) {
+      try {
+        return await invoke<GhostTraceRecord | null>('get_latest_ghost_trace', {
+          cartridgeId,
+        });
+      } catch {
+        // Fallback to localStorage if Tauri command is not registered
+      }
+    }
+    const traces = loadLocalGhostTraces();
+    for (let i = traces.length - 1; i >= 0; i--) {
+      if (traces[i].cartridgeId === cartridgeId) {
+        let keyframes: Array<{ t: number; [k: string]: unknown }> = [];
+        try {
+          const parsed = JSON.parse(traces[i].traceJson);
+          if (Array.isArray(parsed)) {
+            keyframes = parsed;
+          }
+        } catch {
+          keyframes = [];
+        }
+        return {
+          id: i + 1,
+          cartridgeId: traces[i].cartridgeId,
+          seed: traces[i].seed,
+          totalMs: traces[i].totalMs,
+          keyframes,
+          createdAt: traces[i].createdAt,
+        };
+      }
+    }
+    return null;
+  },
+
+  async fetchReference(url: string, topicTag = 'general'): Promise<ReferenceDoc> {
+    if (isTauri()) {
+      return invoke<ReferenceDoc>('fetch_reference', { url, topicTag });
+    }
+
+    const trimmed = url.trim();
+    if (
+      !trimmed.startsWith('https://') &&
+      !trimmed.startsWith('http://localhost') &&
+      !trimmed.startsWith('http://127.0.0.1')
+    ) {
+      throw new Error('Only HTTPS educational URLs are supported');
+    }
+
+    let title = 'Offline Reference';
+    let body = `Cached study reference for ${trimmed} (${topicTag}).`;
+
+    try {
+      const parsed = new URL(trimmed);
+      title = decodeURIComponent(
+        parsed.pathname.split('/').filter(Boolean).pop() || parsed.hostname,
+      ).replace(/_/g, ' ');
+
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        let fetchTarget = trimmed;
+        if (
+          parsed.hostname.endsWith('wikipedia.org') &&
+          parsed.pathname.startsWith('/wiki/')
+        ) {
+          const slug = parsed.pathname.slice('/wiki/'.length);
+          fetchTarget = `https://${parsed.hostname}/api/rest_v1/page/summary/${slug}`;
+        }
+        const resp = await fetch(fetchTarget);
+        if (resp.ok) {
+          const ct = resp.headers.get('content-type') || '';
+          if (ct.includes('application/json')) {
+            const json = (await resp.json()) as { title?: string; extract?: string };
+            if (json.title) title = json.title;
+            if (json.extract) body = json.extract;
+          } else {
+            const text = await resp.text();
+            const stripped = text
+              .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+              .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+              .replace(/<[^>]+>/g, ' ')
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (stripped) {
+              body = stripped.slice(0, 65536);
+            }
+          }
+        }
+      }
+    } catch {
+      // Keep clean offline fallback body when offline or CORS-blocked
+    }
+
+    const doc: ReferenceDoc = {
+      title,
+      url: trimmed,
+      topicTag,
+      body,
+      fetchedAt: Math.floor(Date.now() / 1000),
+    };
+
+    const refs = loadLocalRefs().filter((r) => r.url !== doc.url);
+    refs.unshift(doc);
+    saveLocalRefs(refs);
+    return doc;
+  },
+
+  async searchReferences(query: string, limit = 10): Promise<ReferenceDoc[]> {
+    if (isTauri()) {
+      return invoke<ReferenceDoc[]>('search_references', { query, limit });
+    }
+
+    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const allDocs: ReferenceDoc[] = [
+      ...loadLocalRefs(),
+      ...REFERENCE_NOTES.map((n) => ({
+        title: n.title,
+        url: `tessyr://reference/${n.topicTag}`,
+        topicTag: n.topicTag,
+        body: `${n.excerpt} Formulas: ${n.formulas.join('; ')}. ${n.hints.join(' ')}`,
+        fetchedAt: 0,
+      })),
+    ];
+
+    if (tokens.length === 0) {
+      return allDocs.slice(0, limit);
+    }
+
+    return allDocs
+      .map((doc) => {
+        const hay = `${doc.title} ${doc.topicTag} ${doc.body}`.toLowerCase();
+        let score = 0;
+        for (const tok of tokens) {
+          if (hay.includes(tok)) score += 1;
+        }
+        return { doc, score };
+      })
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit)
+      .map((item) => item.doc);
+  },
+
+  async lanStartRoom(roomName: string): Promise<LanRoomInfo> {
+    if (isTauri()) {
+      return invoke<LanRoomInfo>('lan_start_room', { roomName });
+    }
+    return startLocalLanRoom(roomName);
+  },
+
+  async lanStopRoom(): Promise<void> {
+    if (isTauri()) {
+      await invoke<void>('lan_stop_room');
+      return;
+    }
+    stopLocalLanRoom();
+  },
+
+  async lanGetPeers(): Promise<LanPeer[]> {
+    if (isTauri()) {
+      return invoke<LanPeer[]>('lan_get_peers');
+    }
+    return [...localLanPeers];
+  },
+
+  async lanBroadcast(payload: string): Promise<void> {
+    if (isTauri()) {
+      await invoke<void>('lan_broadcast', { payload });
+      return;
+    }
+    const msg = {
+      type: 'broadcast',
+      roomCode: localLanRoom?.roomCode ?? 'LOCAL',
+      from: 'host',
+      payload,
+      ts: Date.now(),
+    };
+    localLanChannel?.postMessage(msg);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('tessyr:lan-message', { detail: msg }));
+    }
+  },
+
+  async lanSendTo(peerId: string, payload: string): Promise<void> {
+    if (isTauri()) {
+      await invoke<void>('lan_send_to', { peerId, payload });
+      return;
+    }
+    const msg = {
+      type: 'direct',
+      roomCode: localLanRoom?.roomCode ?? 'LOCAL',
+      from: 'host',
+      to: peerId,
+      payload,
+      ts: Date.now(),
+    };
+    localLanChannel?.postMessage(msg);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('tessyr:lan-message', { detail: msg }));
+    }
+  },
 };
+
+function loadLocalRefs(): ReferenceDoc[] {
+  const raw = localStorage.getItem(STORAGE_REFS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as ReferenceDoc[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalRefs(refs: ReferenceDoc[]): void {
+  localStorage.setItem(STORAGE_REFS_KEY, JSON.stringify(refs));
+}
+
+let localLanRoom: LanRoomInfo | null = null;
+let localLanPeers: LanPeer[] = [];
+let localLanChannel: BroadcastChannel | null = null;
+
+function generateOfflineQrSvg(text: string): string {
+  const size = 21;
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+
+  const isFinder = (r: number, c: number): boolean => {
+    const inTopLeft = r < 7 && c < 7;
+    const inTopRight = r < 7 && c >= size - 7;
+    const inBottomLeft = r >= size - 7 && c < 7;
+    if (!inTopLeft && !inTopRight && !inBottomLeft) return false;
+    const lr = r >= size - 7 ? r - (size - 7) : r;
+    const lc = c >= size - 7 ? c - (size - 7) : c;
+    return (
+      lr === 0 ||
+      lr === 6 ||
+      lc === 0 ||
+      lc === 6 ||
+      (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4)
+    );
+  };
+
+  let rects = '';
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      let dark = isFinder(r, c);
+      if (
+        !dark &&
+        !(r < 8 && c < 8) &&
+        !(r < 8 && c >= size - 8) &&
+        !(r >= size - 8 && c < 8)
+      ) {
+        const bit = ((hash ^ (r * 31 + c * 17)) >>> ((r + c) % 16)) & 1;
+        dark = bit === 1;
+      }
+      if (dark) {
+        rects += `<rect x="${c + 2}" y="${r + 2}" width="1" height="1" fill="#020617"/>`;
+      }
+    }
+  }
+
+  const view = size + 4;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${view} ${view}" width="180" height="180" shape-rendering="crispEdges"><rect width="${view}" height="${view}" rx="2" fill="#F8FAFC"/>${rects}</svg>`;
+}
+
+function startLocalLanRoom(roomName: string): LanRoomInfo {
+  stopLocalLanRoom();
+  const roomCode = Math.random().toString(36).slice(2, 8).toUpperCase();
+  const wsUrl = `ws://127.0.0.1:1420/room/${roomCode}`;
+  const qrSvg = generateOfflineQrSvg(wsUrl);
+  const hostPeer: LanPeer = {
+    id: 'host-browser',
+    name: 'Host (Local)',
+    joinedAt: Math.floor(Date.now() / 1000),
+  };
+  localLanPeers = [hostPeer];
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    localLanChannel = new BroadcastChannel('tessyr_lan');
+    localLanChannel.onmessage = (event) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'join' && data.peer) {
+        if (!localLanPeers.some((p) => p.id === data.peer.id)) {
+          localLanPeers.push(data.peer as LanPeer);
+        }
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('tessyr:lan-message', { detail: data }));
+      }
+    };
+  }
+
+  localLanRoom = {
+    active: true,
+    roomName: roomName || 'Tessyr Study Room',
+    roomCode,
+    wsUrl,
+    qrSvg,
+    peers: [...localLanPeers],
+  };
+  return localLanRoom;
+}
+
+function stopLocalLanRoom(): void {
+  if (localLanChannel) {
+    localLanChannel.close();
+    localLanChannel = null;
+  }
+  localLanRoom = null;
+  localLanPeers = [];
+}
 
 export default backend;

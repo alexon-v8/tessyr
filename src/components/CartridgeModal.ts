@@ -1,9 +1,11 @@
+import backend from '../bridge/backend';
 import { CartridgeRunner } from '../runtime/cartridgeRunner';
 import type {
   CartridgeManifest,
   MasteryResult,
   WatchdogStatus,
 } from '../types/tessyr';
+import { GhostBar } from './GhostBar';
 
 export interface CartridgeModalOptions {
   modalEl: HTMLElement;
@@ -19,13 +21,16 @@ export class CartridgeModal {
   private readonly titleEl: HTMLElement;
   private readonly watchdogPillEl: HTMLElement;
   private readonly watchdogLabelEl: HTMLElement;
+  private readonly stageEl: HTMLElement;
   private readonly mountEl: HTMLElement;
   private readonly haltOverlayEl: HTMLElement;
   private readonly haltTitleEl: HTMLElement;
 
+  private readonly ghostBar: GhostBar;
   private runner: CartridgeRunner | null = null;
   private activeManifest: CartridgeManifest | null = null;
   private activeNodeId: string | null = null;
+  private ghostMode = false;
 
   constructor(options: CartridgeModalOptions) {
     this.modalEl = options.modalEl;
@@ -75,7 +80,9 @@ export class CartridgeModal {
     this.titleEl = this.modalEl.querySelector('.cartridge-title') as HTMLElement;
     this.watchdogPillEl = this.modalEl.querySelector('.watchdog-pill') as HTMLElement;
     this.watchdogLabelEl = this.modalEl.querySelector('.watchdog-label') as HTMLElement;
+    this.stageEl = this.modalEl.querySelector('.cartridge-stage') as HTMLElement;
     this.mountEl = this.modalEl.querySelector('.cartridge-mount') as HTMLElement;
+    this.ghostBar = new GhostBar(this.stageEl);
     this.haltOverlayEl = this.modalEl.querySelector(
       '.cartridge-halt-overlay',
     ) as HTMLElement;
@@ -95,10 +102,17 @@ export class CartridgeModal {
       ?.addEventListener('click', () => this.close());
   }
 
-  public open(manifest: CartridgeManifest, nodeId: string): void {
+  public open(
+    manifest: CartridgeManifest,
+    nodeId: string,
+    opts?: { ghostMode?: boolean },
+  ): void {
     this.activeManifest = manifest;
     this.activeNodeId = nodeId;
-    this.titleEl.textContent = manifest.title;
+    this.ghostMode = Boolean(opts?.ghostMode);
+    this.titleEl.textContent = this.ghostMode
+      ? `${manifest.title} · Ghost-Run`
+      : manifest.title;
     this.modalEl.classList.add('is-open');
     this.mountRunner();
   }
@@ -123,22 +137,46 @@ export class CartridgeModal {
     this.haltOverlayEl.classList.remove('is-visible');
     this.setWatchdogStatus('starting');
 
+    const manifest = this.activeManifest;
     this.runner = new CartridgeRunner({
       container: this.mountEl,
-      manifest: this.activeManifest,
+      manifest,
       nodeId: this.activeNodeId,
       onMasteryUpdate: (result) => this.onMasteryUpdate(result),
+      onMasteryAttempt: (result) => {
+        if (!result.accepted) {
+          this.ghostBar.applyPenalty(5000);
+        }
+      },
       onWatchdogStatus: (status) => this.setWatchdogStatus(status),
       onWatchdogHalt: (message) => {
+        this.ghostBar.stop();
         this.setWatchdogStatus('halted');
         this.haltTitleEl.textContent =
           message || 'Cartridge Halted (Infinite Loop Detected)';
         this.haltOverlayEl.classList.add('is-visible');
       },
     });
+
+    void backend
+      .getLatestGhostTrace(manifest.id)
+      .then((trace) => {
+        if (!this.runner || this.activeManifest?.id !== manifest.id) return;
+        if (trace) {
+          this.ghostBar.start(trace.totalMs, trace.seed);
+        } else if (this.ghostMode) {
+          this.ghostBar.start(12000, 'par-ghost');
+        }
+      })
+      .catch(() => {
+        if (this.ghostMode && this.runner) {
+          this.ghostBar.start(12000, 'par-ghost');
+        }
+      });
   }
 
   private teardownRunner(): void {
+    this.ghostBar.stop();
     if (this.runner) {
       this.runner.destroy();
       this.runner = null;

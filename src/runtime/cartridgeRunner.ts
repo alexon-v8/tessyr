@@ -1,3 +1,4 @@
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import backend from '../bridge/backend';
 import type {
   CartridgeManifest,
@@ -32,6 +33,7 @@ export interface CartridgeRunnerOptions {
   nodeId: string;
   seed?: string;
   onMasteryUpdate?: (result: MasteryResult) => void;
+  onMasteryAttempt?: (result: MasteryResult) => void;
   onWatchdogHalt?: (message: string) => void;
   onWatchdogStatus?: (status: WatchdogStatus) => void;
   onReady?: () => void;
@@ -113,8 +115,10 @@ export class CartridgeRunner {
   private pendingNonce: string | null = null;
   private destroyed = false;
   private mountStarted = false;
+  private tauriLanUnlisten: UnlistenFn | null = null;
 
   private readonly boundMessageHandler: (event: MessageEvent) => void;
+  private readonly boundLanEventHandler: (event: Event) => void;
 
   constructor(options: CartridgeRunnerOptions) {
     validateCartridgeManifest(options.manifest);
@@ -128,6 +132,7 @@ export class CartridgeRunner {
       subMode: options.manifest.subMode ?? 'study-game',
     };
     this.boundMessageHandler = this.handleWindowMessage.bind(this);
+    this.boundLanEventHandler = this.handleLocalLanEvent.bind(this);
     this.mount();
   }
 
@@ -187,6 +192,22 @@ export class CartridgeRunner {
 
     this.iframe = iframe;
     window.addEventListener('message', this.boundMessageHandler);
+    window.addEventListener('tessyr:lan-message', this.boundLanEventHandler);
+    if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+      listen<unknown>('lan:message', (ev) => {
+        this.forwardLanPayload(ev.payload);
+      })
+        .then((unlisten) => {
+          if (this.destroyed) {
+            unlisten();
+          } else {
+            this.tauriLanUnlisten = unlisten;
+          }
+        })
+        .catch(() => {
+          // Ignore if event plugin is unavailable
+        });
+    }
     this.options.container.appendChild(iframe);
 
     this.pingIntervalId = window.setInterval(() => {
@@ -210,6 +231,11 @@ export class CartridgeRunner {
 
   private cleanupRuntime(): void {
     window.removeEventListener('message', this.boundMessageHandler);
+    window.removeEventListener('tessyr:lan-message', this.boundLanEventHandler);
+    if (this.tauriLanUnlisten) {
+      this.tauriLanUnlisten();
+      this.tauriLanUnlisten = null;
+    }
     if (this.pingIntervalId !== null) {
       window.clearInterval(this.pingIntervalId);
       this.pingIntervalId = null;
@@ -255,12 +281,36 @@ export class CartridgeRunner {
     this.options.onWatchdogHalt?.('Cartridge Halted (Infinite Loop Detected)');
   }
 
+  private handleLocalLanEvent(event: Event): void {
+    const custom = event as CustomEvent<unknown>;
+    this.forwardLanPayload(custom.detail);
+  }
+
+  private forwardLanPayload(payload: unknown): void {
+    if (this.destroyed || !this.iframe?.contentWindow) return;
+    this.iframe.contentWindow.postMessage(
+      { __tessyrLanEvent: true, payload },
+      '*',
+    );
+  }
+
   private requiredPermissionFor(method: string): string | null {
     if (method === 'lifecycle.ready') return 'lifecycle';
     if (method.startsWith('storage.')) return 'storage';
     if (method.startsWith('mastery.')) return 'mastery';
     if (method.startsWith('telemetry.')) return 'telemetry';
     if (method === 'ai.reason') return 'ai.reason';
+    if (method === 'ai.searchReferences') {
+      const perms = this.options.manifest.permissions;
+      if (perms.includes('ai.search')) return 'ai.search';
+      if (perms.includes('ai')) return 'ai';
+      return 'lifecycle';
+    }
+    if (method.startsWith('lan.')) {
+      const perms = this.options.manifest.permissions;
+      if (perms.includes('lan')) return 'lan';
+      return 'lifecycle';
+    }
     return null;
   }
 
@@ -404,6 +454,7 @@ export class CartridgeRunner {
           score: Number(params.score ?? 1),
           sessionId: this.sessionId,
         });
+        this.options.onMasteryAttempt?.(result);
         if (result.accepted) {
           if (this.keyframes.length > 0) {
             try {
@@ -433,6 +484,23 @@ export class CartridgeRunner {
           this.options.manifest.topicTag,
           String(params.prompt ?? ''),
         );
+
+      case 'ai.searchReferences':
+        return backend.searchReferences(String(params.query ?? ''));
+
+      case 'lan.getPeers':
+        return backend.lanGetPeers();
+
+      case 'lan.broadcast':
+        await backend.lanBroadcast(String(params.payload ?? ''));
+        return { ok: true };
+
+      case 'lan.sendTo':
+        await backend.lanSendTo(
+          String(params.peerId ?? ''),
+          String(params.payload ?? ''),
+        );
+        return { ok: true };
 
       default:
         throw new Error(`Unsupported RPC method: ${method}`);
