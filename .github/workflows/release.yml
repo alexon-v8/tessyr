@@ -145,6 +145,31 @@ jobs:
         run: |
           npx tauri android init
           npx tauri android build --apk --target aarch64
+      - name: Sign Android APK (release)
+        run: |
+          APK="$(find src-tauri/gen/android -type f -name '*-unsigned.apk' | head -n 1)"
+          if [ -z "$APK" ]; then
+            echo "No unsigned APK found; checking existing APKs:"
+            find src-tauri/gen/android -type f -name '*.apk'
+            exit 0
+          fi
+          keytool -genkeypair -v \
+            -keystore /tmp/tessyr-release.jks \
+            -alias tessyr \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass tessyr123 -keypass tessyr123 \
+            -dname "CN=Tessyr,O=Tessyr,C=IN"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          SIGNED="${APK%-unsigned.apk}.apk"
+          "$APKSIGNER" sign \
+            --ks /tmp/tessyr-release.jks \
+            --ks-key-alias tessyr \
+            --ks-pass pass:tessyr123 \
+            --key-pass pass:tessyr123 \
+            --out "$SIGNED" \
+            "$APK"
+          rm -f "$APK"
+          "$APKSIGNER" verify --verbose "$SIGNED"
       - name: Collect clean Android APK
         run: |
           mkdir -p release-assets
