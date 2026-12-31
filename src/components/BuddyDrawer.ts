@@ -6,16 +6,37 @@ import type {
 } from '../types/tessyr';
 
 export interface BuddyDrawerOptions {
+  getContextTag?: () => string;
+  onOpenModelManager?: () => void;
+  /** Backwards-compatible alias for onOpenModelManager */
   onNavigateToModels?: () => void;
+  isCreatorMode?: () => boolean;
+}
+
+const FRIENDLY_CHIPS: Array<{ label: string; query: string; mode: BuddyMode }> = [
+  { label: 'Give me a hint', query: 'quick step-by-step hint', mode: 'socratic' },
+  { label: 'Key formula', query: 'key formulas and units', mode: 'socratic' },
+  { label: 'Spot the trap', query: 'common mistake to avoid', mode: 'devils-advocate' },
+];
+
+function formatTopicLabel(tag: string): string {
+  const parts = tag.split(':');
+  const raw = parts[parts.length - 1] || tag;
+  return raw
+    .replace(/[-_]/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 export class BuddyDrawer {
   private readonly fabEl: HTMLButtonElement;
   private readonly backdropEl: HTMLElement;
   private readonly drawerEl: HTMLElement;
-  private readonly onNavigateToModels?: () => void;
+  private readonly getContextTag?: () => string;
+  private readonly onOpenModelManager?: () => void;
+  private readonly isCreatorModeFn?: () => boolean;
 
   private isOpen = false;
+  private creatorMode = false;
   private mode: BuddyMode = 'socratic';
   private contextTag = 'physics:kinematics';
   private queryText = '';
@@ -28,29 +49,43 @@ export class BuddyDrawer {
   private errorMsg: string | null = null;
 
   constructor(root: HTMLElement, options?: BuddyDrawerOptions) {
-    this.onNavigateToModels = options?.onNavigateToModels;
+    this.getContextTag = options?.getContextTag;
+    this.onOpenModelManager =
+      options?.onOpenModelManager ?? options?.onNavigateToModels;
+    this.isCreatorModeFn = options?.isCreatorMode;
+    this.creatorMode = Boolean(this.isCreatorModeFn?.());
 
     this.fabEl = document.createElement('button');
     this.fabEl.type = 'button';
     this.fabEl.className = 'buddy-fab';
-    this.fabEl.title = 'Ask Buddy';
-    this.fabEl.setAttribute('aria-label', 'Open Buddy Drawer');
-    this.fabEl.innerHTML = `<span class="buddy-fab-icon">✦</span>`;
+    this.fabEl.title = 'Smart Help';
+    this.fabEl.setAttribute('aria-label', 'Open Smart Help');
+    this.fabEl.innerHTML = `<span class="buddy-fab-icon">?</span>`;
 
     this.backdropEl = document.createElement('div');
-    this.backdropEl.className = 'buddy-drawer-backdrop';
+    this.backdropEl.className = 'sheet-backdrop buddy-drawer-backdrop';
 
     this.drawerEl = document.createElement('aside');
-    this.drawerEl.className = 'buddy-drawer';
-    this.drawerEl.setAttribute('aria-label', 'Buddy Drawer');
+    this.drawerEl.className = 'bottom-sheet buddy-drawer';
+    this.drawerEl.setAttribute('aria-label', 'Smart Help');
 
     root.appendChild(this.fabEl);
     root.appendChild(this.backdropEl);
     root.appendChild(this.drawerEl);
 
-    this.fabEl.addEventListener('click', () => this.open());
+    this.fabEl.addEventListener('click', () => {
+      const liveTag = this.getContextTag?.();
+      this.open(liveTag);
+    });
     this.backdropEl.addEventListener('click', () => this.close());
     this.render();
+  }
+
+  public setCreatorMode(on: boolean): void {
+    this.creatorMode = Boolean(on);
+    if (this.isOpen) {
+      this.render();
+    }
   }
 
   public setContextTag(tag: string): void {
@@ -62,9 +97,20 @@ export class BuddyDrawer {
     }
   }
 
+  public askWithQuery(q: string): void {
+    const liveTag = this.getContextTag?.();
+    this.open(liveTag, q);
+  }
+
   public open(contextTag?: string, initialQuery?: string): void {
+    if (this.isCreatorModeFn) {
+      this.creatorMode = Boolean(this.isCreatorModeFn());
+    }
     if (contextTag) {
       this.contextTag = contextTag;
+    } else if (this.getContextTag) {
+      const liveTag = this.getContextTag();
+      if (liveTag) this.contextTag = liveTag;
     }
     this.isOpen = true;
     this.backdropEl.classList.add('is-open');
@@ -111,61 +157,77 @@ export class BuddyDrawer {
     const duel = this.llmResult?.duelStep;
     if (!duel) return;
     if (this.selectedFlawStep === null) {
-      this.duelVerdictMsg = 'Select the step that contains the deliberate flaw first.';
+      this.duelVerdictMsg = 'Tap the step that looks wrong first.';
       this.render();
       return;
     }
-    if (this.counterExampleText.trim().length < 4) {
-      this.duelVerdictMsg = 'Enter a brief counter-example or correction to win the duel.';
+    if (this.counterExampleText.trim().length < 3) {
+      this.duelVerdictMsg = 'Add a short note explaining why it is wrong.';
       this.render();
       return;
     }
     if (this.selectedFlawStep === duel.flawStepIndex) {
-      this.duelVerdictMsg = `Duel Won! You spotted Step ${duel.flawStepIndex + 1} as the deliberate flaw.`;
+      this.duelVerdictMsg = `Nice catch! Step ${duel.flawStepIndex + 1} has the trap.`;
     } else {
-      this.duelVerdictMsg = `Not quite — Step ${this.selectedFlawStep + 1} is valid. Re-check the units/signs in the other steps!`;
+      this.duelVerdictMsg = `Not quite — Step ${this.selectedFlawStep + 1} is valid. Double-check the signs and units in the other steps.`;
     }
     this.render();
   }
 
   private render(): void {
-    const engineLabel =
-      this.llmResult?.engine === 'gemma-4-e2b'
-        ? 'Gemma 4-E2B (Local)'
-        : 'Buddy · Fast Offline Mode (0 MB)';
+    const topicLabel = formatTopicLabel(this.contextTag);
+    const engineLabel = this.creatorMode
+      ? this.llmResult?.engine === 'gemma-4-e2b'
+        ? 'Smart Help · Local AI (Gemma 4-E2B)'
+        : 'Smart Help · Fast Offline Engine (0 MB)'
+      : this.llmResult?.engine === 'gemma-4-e2b'
+        ? 'Smart Help · Enhanced Offline'
+        : 'Smart Help · Instant Offline';
 
     this.drawerEl.innerHTML = `
+      <div class="sheet-handle"></div>
       <div class="buddy-drawer-header">
         <div class="buddy-drawer-title-row">
           <span class="buddy-status-badge">${engineLabel}</span>
-          <button type="button" class="node-sheet-close" data-action="close" aria-label="Close Buddy">✕</button>
+          <button type="button" class="node-sheet-close" data-action="close" aria-label="Close Smart Help">✕</button>
         </div>
         <div class="buddy-drawer-meta">
           <span class="badge badge-topic" data-context-pill></span>
-          <button type="button" class="buddy-upgrade-btn" data-action="upgrade-models">
-            Upgrade: Gemma 4-E2B
-          </button>
+          ${
+            this.creatorMode && this.onOpenModelManager
+              ? `<button type="button" class="buddy-upgrade-btn" data-action="upgrade-models">Manage Local Models (GGUF)</button>`
+              : ''
+          }
         </div>
-        <div class="buddy-mode-tabs">
-          <button type="button" class="hub-filter-pill${this.mode === 'socratic' ? ' is-active' : ''}" data-buddy-mode="socratic">Socratic Co-Pilot</button>
-          <button type="button" class="hub-filter-pill${this.mode === 'devils-advocate' ? ' is-active' : ''}" data-buddy-mode="devils-advocate">Devil's-Advocate</button>
-          <button type="button" class="hub-filter-pill${this.mode === 'anti-slop' ? ' is-active' : ''}" data-buddy-mode="anti-slop">Anti-Slop-Lens</button>
+        <div class="buddy-chip-row">
+          ${FRIENDLY_CHIPS.map(
+            (chip, i) =>
+              `<button type="button" class="buddy-prompt-chip" data-chip-idx="${i}">${chip.label}</button>`,
+          ).join('')}
         </div>
+        ${
+          this.creatorMode
+            ? `
+          <div class="buddy-mode-tabs">
+            <button type="button" class="hub-filter-pill${this.mode === 'socratic' ? ' is-active' : ''}" data-buddy-mode="socratic">Socratic</button>
+            <button type="button" class="hub-filter-pill${this.mode === 'devils-advocate' ? ' is-active' : ''}" data-buddy-mode="devils-advocate">Devil's Advocate</button>
+            <button type="button" class="hub-filter-pill${this.mode === 'anti-slop' ? ' is-active' : ''}" data-buddy-mode="anti-slop">Fact Check</button>
+          </div>
+        `
+            : ''
+        }
       </div>
 
       <form class="buddy-query-form">
-        <input
-          type="text"
-          class="buddy-input"
-          placeholder="Ask a formula, concept, or challenge Buddy…"
-          aria-label="Ask Buddy"
-        />
         <div class="buddy-query-actions">
-          <button type="submit" class="btn btn-amber" ${this.loading ? 'disabled' : ''}>
-            ${this.loading ? 'Thinking…' : 'Ask Buddy'}
-          </button>
-          <button type="button" class="btn btn-secondary" data-action="quick-hint" ${this.loading ? 'disabled' : ''}>
-            Quick Hint
+          <input
+            type="text"
+            class="buddy-input"
+            placeholder="Ask a question about ${topicLabel}…"
+            aria-label="Ask Smart Help"
+          />
+          <button type="submit" class="btn btn-primary btn-sm" ${this.loading ? 'disabled' : ''}>
+            ${this.loading ? '…' : 'Ask'}
           </button>
         </div>
       </form>
@@ -174,7 +236,9 @@ export class BuddyDrawer {
     `;
 
     const contextPill = this.drawerEl.querySelector('[data-context-pill]');
-    if (contextPill) contextPill.textContent = this.contextTag;
+    if (contextPill) {
+      contextPill.textContent = this.creatorMode ? this.contextTag : topicLabel;
+    }
 
     const inputEl = this.drawerEl.querySelector('.buddy-input') as HTMLInputElement | null;
     if (inputEl) {
@@ -192,8 +256,18 @@ export class BuddyDrawer {
       .querySelector('[data-action="upgrade-models"]')
       ?.addEventListener('click', () => {
         this.close();
-        this.onNavigateToModels?.();
+        this.onOpenModelManager?.();
       });
+
+    this.drawerEl.querySelectorAll('[data-chip-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number((btn as HTMLElement).dataset.chipIdx);
+        const chip = FRIENDLY_CHIPS[idx];
+        if (!chip) return;
+        this.mode = chip.mode;
+        void this.runQuery(`${chip.query} (${topicLabel})`);
+      });
+    });
 
     this.drawerEl.querySelectorAll('[data-buddy-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -212,12 +286,6 @@ export class BuddyDrawer {
         void this.runQuery(this.queryText || 'key formulas');
       });
 
-    this.drawerEl
-      .querySelector('[data-action="quick-hint"]')
-      ?.addEventListener('click', () => {
-        void this.runQuery(`quick hint ${this.contextTag}`);
-      });
-
     const resultsEl = this.drawerEl.querySelector('.buddy-results') as HTMLElement;
     if (this.errorMsg) {
       const errDiv = document.createElement('div');
@@ -232,17 +300,28 @@ export class BuddyDrawer {
     }
 
     if (this.buddyResponse && this.mode === 'socratic') {
-      this.renderFtsSnippets(resultsEl, this.buddyResponse);
+      this.renderReferenceNotes(resultsEl, this.buddyResponse);
     }
   }
 
   private renderLlmResult(resultsEl: HTMLElement, res: LlmReasonResult): void {
+    const modeLabel =
+      res.mode === 'devils-advocate'
+        ? 'Spot the Trap'
+        : res.mode === 'anti-slop'
+          ? 'Fact Check'
+          : 'Hint & Guidance';
+
     const headerCard = document.createElement('div');
     headerCard.className = 'buddy-section-card is-route';
     headerCard.innerHTML = `
       <div class="buddy-drawer-meta">
-        <span class="buddy-section-label">${res.mode.toUpperCase()}</span>
-        <span class="badge">${res.prefixPinned ? 'Prefix Pinned' : 'Cold'} · Δ${res.deltaTokens} tok</span>
+        <span class="buddy-section-label">${modeLabel}</span>
+        ${
+          this.creatorMode
+            ? `<span class="badge">${res.prefixPinned ? 'Pinned' : 'Cold'} · Δ${res.deltaTokens} tok</span>`
+            : ''
+        }
       </div>
       <div class="buddy-section-text"></div>
     `;
@@ -252,7 +331,7 @@ export class BuddyDrawer {
     if (res.mode === 'devils-advocate' && res.duelStep) {
       const duelCard = document.createElement('div');
       duelCard.className = 'buddy-section-card';
-      duelCard.innerHTML = `<span class="buddy-section-label">SPOT THE DELIBERATE FLAW (3-STEP DUEL)</span>`;
+      duelCard.innerHTML = `<span class="buddy-section-label">Find the mistake</span>`;
 
       res.duelStep.steps.forEach((stepText, idx) => {
         const btn = document.createElement('button');
@@ -269,7 +348,7 @@ export class BuddyDrawer {
       const counterInput = document.createElement('input');
       counterInput.type = 'text';
       counterInput.className = 'buddy-input';
-      counterInput.placeholder = 'State your counter-example or fix…';
+      counterInput.placeholder = 'Briefly explain what went wrong…';
       counterInput.value = this.counterExampleText;
       counterInput.addEventListener('input', () => {
         this.counterExampleText = counterInput.value;
@@ -278,15 +357,15 @@ export class BuddyDrawer {
 
       const submitBtn = document.createElement('button');
       submitBtn.type = 'button';
-      submitBtn.className = 'btn btn-amber';
-      submitBtn.textContent = 'Submit Counter-Example';
+      submitBtn.className = 'btn btn-amber btn-sm';
+      submitBtn.textContent = 'Check My Answer';
       submitBtn.addEventListener('click', () => this.verifyDuel());
       duelCard.appendChild(submitBtn);
 
       if (this.duelVerdictMsg) {
         const verdict = document.createElement('div');
         verdict.className = `integrity-banner ${
-          this.duelVerdictMsg.startsWith('Duel Won') ? 'is-pass' : 'is-tampered'
+          this.duelVerdictMsg.startsWith('Nice catch') ? 'is-pass' : 'is-tampered'
         }`;
         verdict.textContent = this.duelVerdictMsg;
         duelCard.appendChild(verdict);
@@ -298,7 +377,7 @@ export class BuddyDrawer {
     if (res.mode === 'anti-slop' && res.antiSlopTags) {
       const slopCard = document.createElement('div');
       slopCard.className = 'buddy-section-card';
-      slopCard.innerHTML = `<span class="buddy-section-label">ANTI-SLOP-LENS VERIFICATION</span>`;
+      slopCard.innerHTML = `<span class="buddy-section-label">Source Verification</span>`;
 
       for (const item of res.antiSlopTags) {
         const row = document.createElement('div');
@@ -314,29 +393,18 @@ export class BuddyDrawer {
           <span class="antislop-text"></span>
         `;
         row.querySelector('.antislop-text')!.textContent =
-          item.text + (item.sourceTitle ? ` [${item.sourceTitle}]` : '');
+          item.text + (item.sourceTitle ? ` (${item.sourceTitle})` : '');
         slopCard.appendChild(row);
       }
       resultsEl.appendChild(slopCard);
     }
   }
 
-  private renderFtsSnippets(resultsEl: HTMLElement, r: BuddyResponse): void {
-    if (r.nextNodeSuggestion) {
-      const nextCard = document.createElement('div');
-      nextCard.className = 'buddy-section-card is-route';
-      nextCard.innerHTML = `
-        <span class="buddy-section-label">NEXT ROUTE SUGGESTION</span>
-        <div class="buddy-section-text"></div>
-      `;
-      nextCard.querySelector('.buddy-section-text')!.textContent = r.nextNodeSuggestion;
-      resultsEl.appendChild(nextCard);
-    }
-
+  private renderReferenceNotes(resultsEl: HTMLElement, r: BuddyResponse): void {
     if (r.formulas.length > 0) {
       const formulaCard = document.createElement('div');
       formulaCard.className = 'buddy-section-card';
-      formulaCard.innerHTML = `<span class="buddy-section-label">KEY FORMULAS</span><div class="buddy-formula-list"></div>`;
+      formulaCard.innerHTML = `<span class="buddy-section-label">Key Formulas</span><div class="buddy-formula-list"></div>`;
       const box = formulaCard.querySelector('.buddy-formula-list')!;
       for (const f of r.formulas) {
         const code = document.createElement('code');
@@ -350,7 +418,9 @@ export class BuddyDrawer {
     if (r.snippets.length > 0) {
       const snipWrap = document.createElement('div');
       snipWrap.className = 'buddy-section-card';
-      snipWrap.innerHTML = `<span class="buddy-section-label">LOCAL REFERENCE NOTES (FTS5)</span>`;
+      snipWrap.innerHTML = `<span class="buddy-section-label">${
+        this.creatorMode ? 'Local Notes (FTS5)' : 'Quick Notes'
+      }</span>`;
       for (const s of r.snippets) {
         const item = document.createElement('div');
         item.className = 'buddy-snippet';
@@ -359,7 +429,9 @@ export class BuddyDrawer {
           <p class="buddy-snippet-excerpt"></p>
         `;
         item.querySelector('strong')!.textContent = s.title;
-        item.querySelector('.badge-topic')!.textContent = s.topicTag;
+        item.querySelector('.badge-topic')!.textContent = this.creatorMode
+          ? s.topicTag
+          : formatTopicLabel(s.topicTag);
         item.querySelector('.buddy-snippet-excerpt')!.textContent = s.excerpt;
         snipWrap.appendChild(item);
       }

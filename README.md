@@ -1,8 +1,8 @@
 <div align="center">
   <img src="src-tauri/icons/tessyr_logo.svg" alt="Tessyr Logo" width="120" height="120" />
-  <h1>Tessyr — Offline-First Student Study OS (v1.0.0)</h1>
+  <h1>Tessyr — Study Smarter Offline (v1.0.0)</h1>
   <p>
-    <strong>Fog-of-War Syllabus Hex Map · Sandboxed HTML5 Cartridges · Cryptographic Receipt-Vault · Zero-Weight &amp; Local LLM Buddy</strong>
+    <strong>Mobile-First Student Study App · Offline Study Path · Interactive Games &amp; Labs · Flashcards &amp; Notes · Parent Summary</strong>
   </p>
 </div>
 
@@ -10,66 +10,75 @@
 
 ## Overview
 
-**Tessyr** is a cross-platform, 100% offline-first student study OS built with **Tauri v2** (Rust + bundled SQLite FTS5) and **Vite + TypeScript** (dark obsidian theme, zero external CDN fonts or stylesheets). It transforms any school syllabus into an interactive **Fog-of-War** hex map where each study node launches sandboxed micro-apps (**Cartridges**) through a strict `HubSDK` JSON-RPC bridge.
+**Tessyr** is a 100% offline-first, cross-platform study app for school and competitive-exam students built with **Tauri v2** (Rust + bundled SQLite FTS5) and **Vite + TypeScript** (zero external CDN fonts or stylesheets). It runs on Android, Windows, macOS, and Linux—giving students a clean, warm, distraction-free mobile-first workspace (`360px+` portrait scaling cleanly to desktop split-pane).
 
 ---
 
-## Core Architecture
+## What's New in v1.0.0 (Student-First Redesign)
 
-- **Fog-of-War Syllabus Hex Map**: Interactive pan/zoom SVG hex graph with `fogged`, `frontier`, and `cleared` states plus glowing shortcut tunnels between mastered foundational nodes.
-- **Sandboxed `CartridgeRunner` & `HubSDK`**:
-  - `<iframe sandbox="allow-scripts">` with strict CSP (`default-src 'none'; connect-src 'none'`).
-  - 64 KB JSON-RPC payload cap, strict `manifest.permissions` enforcement (`ERR_PERMISSION_DENIED`), 256 KB per-cartridge SQLite KV storage, anti-cheat (`TOO_FAST`, `DUPLICATE_HASH`), and 2.0s/2.5s Watchdog infinite-loop killer.
-- **Cryptographic `Receipt-Vault` & DNA-Avatar**:
-  - Every accepted mastery attempt appends a SHA-256 hash-chained receipt (`merkle_receipts`), updates a rolling 128-hex `merkle_root`, mints Break-Room credits, and supports full genesis-to-tip integrity verification (`PASS` / `TAMPERED`).
-  - Deterministic 24-byte vector SVG `DNA-Avatar` generator & customizer.
-- **Zero-Weight & Baton-Pass Local AI (`Buddy`)**:
-  - Works 100% offline at **0 MB** via Rust SQLite FTS5 reference notes and formula rearrangements (`Socratic Co-Pilot`, `Devil's-Advocate`, `Anti-Slop-Lens`).
-  - Optional Model Manager with RAM guard (<5.5 GB locks `Qwen3-4B`), resumable HTTP Range + SHA-256 verification, KV-cache prefix pinning, and strict single-slot Baton-Pass swapping (`Gemma 4-E2B` ↔ `Qwen3-4B`).
-- **Native Reference Reader, LAN-Arena, Dead-Drop & `.cart.html` Export**:
-  - CORS-free `reqwest` educational article indexer into SQLite FTS5.
-  - Local `tokio-tungstenite` WebSocket + SVG QR code room server (`LAN-Arena`) and `Dead-Drop` co-op focus sprints.
-  - Portable `< 50 KB` single-file `.cart.html` exporter.
-- **Cartridge-Forge, 5-Second Sandbox Linter & Bug-Museum**:
-  - Dual-mode (`Knob & Prompt` + `Raw Code` hot-reload) cartridge studio, static + 3s headless iframe `360x640` linter, and Web Worker-verified FSRS `Bug-Museum` misconception mutator.
-- **PackHub, PipeHub & Zero-Dollar Cloud**:
-  - `.pack.json` Curriculum-Forking & Hugging Face Anchor Packs (`Bit-Swarm-Packs` LAN discovery + SHA-256).
-  - `PipeHub` composable macro workflows chaining `manifest.pipe.emits` → `SessionContext.pipeInput`.
-  - Turso + Cloudflare Worker edge API, Google Drive `appDataFolder` AES-256-GCM `Vault-Bounce`, and GitHub Actions Hub Registry CI.
+- **4 Clean, Thumb-Friendly Tabs**:
+  - **Study** — *Continue where you left off* hero card with animated **Daily Goal Ring**, 1-tap **Resume**, and a vertical scrollable **Chapter Path** (`Locked`, `Ready`, `Mastered`).
+  - **Practice** — Categorized **Study Games**, **Quick Drills**, **Speed Runs**, and a built-in **Focus Sprint** distraction-free timer (`15 / 25 / 45 min`).
+  - **Library** — Offline **Notes** (with compressed photo attachments stored in **IndexedDB**—never bloating `localStorage`), 3D tap-to-flip **Flashcards** (`Hard` / `Easy`), searchable **Formulas**, **Mistake Bank**, and an **Add Note / Scan** quick sheet.
+  - **Profile** — Customizable geometric avatar, streak & XP progress bar, 7-day **Weekly Study Chart**, plain-English **Parent Summary** card with verified study record (raw proof hidden behind *"Show technical proof"*), and **Settings**.
+- **3-Step Learning Flow**: Every activity opens with **Quick Concept** (key formulas & intuition) → full-screen **Play / Solve** (floating `×` & `?` pills) → **Review & Save** (XP earned, 1-tap confidence check auto-queuing shaky/missed topics to **Mistake Bank**).
+- **Dark Obsidian & Crisp Light Mode**: Refined Dark Obsidian default with a 1-tap Light/Dark theme switch in `Profile → Settings`.
+- **Opt-In Creator Mode** *(OFF by default)*: Advanced tools—Cartridge Forge, PipeHub Macros, PackHub, Model Manager, LAN-Arena, and SDK Self-Test—stay neatly tucked inside **Creator Studio** when toggled ON.
+- **Modular State Architecture & Real App Icons**: Split `src/bridge/backend.ts` (71 KB → 2.7 KB facade) into `src/state/{adapter,studyStore,libraryStore,profileStore,mediaStore}.ts`, and generated multi-resolution PNG/ICO icons (`32`, `128`, `256`) from `src-tauri/icons/tessyr_logo.svg`.
 
 ---
 
-## Pre-Bundled Starter Cartridges (10 + Diagnostics)
+## Built-In Interactive Activities
 
-| ID | Title | Hub | Domain |
-|---|---|---|---|
-| `devteam.sdk-selftest` | SDK Self-Test & Kinematics I | `GameHub` | Diagnostics / KV / CSP / Watchdog |
-| `devteam.vector-breach` | Vector-Breach | `GameHub` | 2D Kinematics & Ricochet |
-| `devteam.logic-siege` | Logic-Siege | `GameHub` | Binary Packet Logic Gate TD |
-| `devteam.stoich-core` | Stoich-Core | `GameHub` | Chemical Balancing & Limiting Reagents |
-| `devteam.chrono-glitch` | Chrono-Glitch | `GameHub` | Historical & Biological Timeline Anomalies |
-| `devteam.formula-web` | Formula-Web | `UtilHub` | 15-Formula Algebraic Rearranger |
-| `devteam.error-ledger` | Error-Ledger | `UtilHub` | 2-Tap Mistake Logger & Score-Leak Chart |
-| `devteam.omni-pulse` | Omni-Pulse | `UtilHub` | Exam Split-Timer & Web Audio Focus Synth |
-| `devteam.circuit-zero` | Circuit-Zero | `LabHub` | DC Breadboard & Logic Gate Simulator |
-| `devteam.optics-bench` | Optics-Bench | `LabHub` | Ray-Tracing Mirror & Thin-Lens Bench |
-| `devteam.trap-pack-01` | Trap-Pack 01 | `DrillHub` | Pipe-Aware Procedural Recall Drill |
+| Activity | Category | Subject |
+|---|---|---|
+| **Vector Breach** | Study Game | Physics — 2D Kinematics & Ricochet |
+| **Logic Siege** | Study Game | CS — Binary Packets & Logic Gates |
+| **Stoich Core** | Study Game | Chemistry — Balancing & Limiting Reagents |
+| **Chrono Glitch** | Study Game | History / Bio — Timeline Anomalies |
+| **Formula Web** | Tool / Drill | Physics & Math — 15-Formula Rearranger |
+| **Error Ledger** | Tool / Drill | Study Skills — Mistake Bank Logger |
+| **Omni Pulse** | Tool | Focus — Split-Timer & Web Audio Synth |
+| **Circuit Zero** | Lab | Physics — DC Breadboard & Logic Gates |
+| **Optics Bench** | Lab | Physics — Ray-Tracing Mirror & Thin Lens |
+| **Trap Pack 01** | Quick Drill | Math & Science — Procedural Recall |
 
 ---
 
-## Development & Release Builds
+## Under the Hood (Security, Offline AI & Cloud)
+
+- **Sandboxed Micro-Apps**: Activities run inside `<iframe sandbox="allow-scripts">` with strict CSP (`default-src 'none'; connect-src 'none'`), 256 KB per-app SQLite KV quota, anti-cheat checks, and a 2.5s watchdog.
+- **Tamper-Evident Study Proof**: Accepted sessions append a SHA-256 hash-chained receipt (`merkle_receipts`) verified end-to-end inside `Profile → Parent Summary`.
+- **Offline Smart Help**: Works completely offline at **0 MB** using Rust SQLite FTS5 reference notes and formula hints; optional local weights (`Gemma 4-E2B` / `Qwen3-4B`) with RAM guard and Baton-Pass swapping live in Creator Mode.
+- **Zero-Dollar Cloud & Community Registry**: Optional Turso + Cloudflare Worker edge API (`cloud/`), Google Drive `appDataFolder` AES-256-GCM backups, and GitHub Actions Hub Registry CI (`hub-registry/`).
+
+---
+
+## Downloads
+
+Grab the latest installer for your device from the [GitHub Releases](https://github.com/alexon-v8/tessyr/releases/tag/v1.0.0) page:
+- **Android (`arm64-v8a`)**: `tessyr-v1.0.0-arm64.apk`
+- **Windows (`x64`)**: `Tessyr_1.0.0_x64-setup.exe` / `.msi`
+- **macOS (Universal)**: `.dmg`
+- **Linux**: `.AppImage` / `.deb`
+
+---
+
+## Development
 
 ```bash
-# Install frontend dependencies
+# Install dependencies
 npm install
 
-# Run Vite dev server
+# Run web dev server
 npm run dev
 
-# Run Rust SQLite / Backend unit tests (21 tests)
-cd src-tauri && cargo test
+# Build frontend (TypeScript + Vite)
+npm run build
 
-# Build release packages
-npm run build:msi   # Windows x64 Setup Wizard / MSI
-npm run build:apk   # Android arm64-v8a APK
+# Regenerate PNG & ICO app icons from tessyr_logo.svg
+node scripts/generate-icons.mjs
+
+# Run Rust backend unit tests
+cd src-tauri && cargo test
 ```
